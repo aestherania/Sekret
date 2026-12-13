@@ -124,7 +124,9 @@
 
 <div id="start" role="button" tabindex="0">
   <h1><span class="kw">play</span>(<span class="str">"lyrics.js"</span>);</h1>
-  <p>tap to start · space = play/pause · R = tap-along</p>
+  <p id="startHint">tap to start · space = play/pause · R = tap-along</p>
+  <button id="pickBtn" style="display:none">Choose your song file</button>
+  <input id="pickFile" type="file" accept="audio/*" hidden>
 </div>
 
 <div id="recHint">● REC — tap / space when this line starts:<br><code id="nextLine"></code><br><small>Backspace = undo · Esc = stop</small></div>
@@ -163,17 +165,19 @@
        and a warm glow lights up, like the dramatic part of the video.
      ================================================================== -->
 <script id="code-data" type="text/plain">
-if ("placeholder" === yourFirstLine) {
-  replace.this(withYourLyric);
+const heart = new Teacup("still warm");
+while (you.stayNear) {
+  my.cheeks.turn("pink");
 }
 
-if (you.areReady) {
-  type(every, word.onTheBeat);
+if (moon.isWatching) {
+  pretend(nothing, "happened");
 }
-// a comment line glows like this
-// and the camera leans back
+// the piano keeps playing anyway
+// and I keep humming your name
 
-the.end(of, "the song");
+let sky = "lavender";
+tomorrow.write(us, "softly");
 </script>
 
 <!-- ==================================================================
@@ -182,7 +186,7 @@ the.end(of, "the song");
      Written by "Tap along". Use null to spread lines evenly.
      ================================================================== -->
 <script id="timings-data" type="application/json">
-null
+[0.1, 2.3, 3.8, 7.5, 8.9, 11.2, 13.8, 16.0, 18.9]
 </script>
 
 <script>
@@ -359,13 +363,31 @@ null
   audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
   audio.addEventListener("ended", () => { if (recordingMode) finishRecording(); });
-  audio.addEventListener("error", () => toast("Couldn't load song.mp3 — put it next to index.html", 5000));
+  // No song.mp3 next to the page (e.g. on GitHub Pages)? Let the listener pick the file from their device.
+  let needSong = false;
+  audio.addEventListener("error", songMissing);
+  if (audio.error) songMissing();
+  function songMissing() {
+    if (audio.src.startsWith("blob:")) return toast("That file couldn't be played — try an .mp3", 4000);
+    needSong = true;
+    $("start").classList.remove("hidden");
+    $("startHint").textContent = "pick song.mp3 from your device to start";
+    $("pickBtn").style.display = "";
+  }
+  $("pickBtn").addEventListener("click", (e) => { e.stopPropagation(); $("pickFile").click(); });
+  $("pickFile").addEventListener("change", () => {
+    const f = $("pickFile").files[0]; if (!f) return;
+    needSong = false; audio.src = URL.createObjectURL(f); audio.load();
+    $("pickBtn").style.display = "none";
+    $("startHint").textContent = "tap to start · space = play/pause · R = tap-along";
+    play();
+  });
 
-  function play() { $("start").classList.add("hidden"); audio.play().catch(() => toast("Tap again to start audio")); }
+  function play() { if (needSong) return; $("start").classList.add("hidden"); audio.play().catch(() => toast("Tap again to start audio")); }
   function togglePlay() { audio.paused ? play() : audio.pause(); }
   function restart() { audio.currentTime = 0; play(); }
 
-  $("start").addEventListener("click", play);
+  $("start").addEventListener("click", () => { if (needSong) $("pickFile").click(); else play(); });
   $("playBtn").addEventListener("click", (e) => { e.stopPropagation(); togglePlay(); });
   $("restartBtn").addEventListener("click", (e) => { e.stopPropagation(); if (recordingMode) stopRecording(); restart(); });
   $("recBtn").addEventListener("click", (e) => { e.stopPropagation(); recordingMode ? stopRecording() : startRecording(); });
