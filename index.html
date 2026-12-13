@@ -105,7 +105,13 @@
   #recHint code { color: #fff; }
 
   #panel { position: fixed; inset: 0; z-index: 6; display: none; align-items: center; justify-content: center; background: rgba(5,6,9,.88); }
-  #panel.open { display: flex; }
+  #panel.open, #editor.open { display: flex; }
+  #editor { position: fixed; inset: 0; z-index: 6; display: none; align-items: center; justify-content: center; background: rgba(5,6,9,.88); }
+  #editor .card { width: min(92vw, 640px); background: #10131b; border: 1px solid #2c3346; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  #editor h2 { margin: 0; font-size: 18px; font-weight: 500; }
+  #editor p { margin: 0; color: #9aa5bd; font-size: 13px; line-height: 1.55; }
+  #editor textarea { width: 100%; height: 46vh; background: #07080b; color: var(--text); border: 1px solid #2c3346; border-radius: 6px; padding: 10px; font: 14px/1.6 "JetBrains Mono", monospace; resize: vertical; white-space: pre; }
+  #editor .row { display: flex; flex-wrap: wrap; gap: 8px; }
   #panel .card { width: min(92vw, 600px); background: #10131b; border: 1px solid #2c3346; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
   #panel h2 { margin: 0; font-size: 18px; font-weight: 500; }
   #panel p { margin: 0; color: #9aa5bd; font-size: 13px; line-height: 1.55; }
@@ -136,6 +142,7 @@
   <button id="restartBtn">Restart</button>
   <span id="time">0:00</span>
   <button id="recBtn">Tap along</button>
+  <button id="editBtn">Edit lines</button>
 </div>
 
 <div id="panel">
@@ -149,6 +156,20 @@
       <button id="copyBtn">Copy timings</button>
       <button id="previewBtn">Preview from start</button>
       <button id="closeBtn">Close</button>
+    </div>
+  </div>
+</div>
+<div id="editor" class="panelish">
+  <div class="card">
+    <h2>// edit your lines</h2>
+    <p>Type or paste your lines, one per line. Lines starting with <code>//</code> glow orange.
+       Lines with only <code>}</code> or nothing type themselves. After saving, press <b>Tap along</b>
+       to sync each line to the song. Your lines and timings are remembered in this browser.</p>
+    <textarea id="editText" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="primary" id="editSave">Save lines</button>
+      <button id="editReset">Back to the built-in lines</button>
+      <button id="editClose">Cancel</button>
     </div>
   </div>
 </div>
@@ -196,7 +217,13 @@ tomorrow.write(us, "softly");
   const audio = $("audio"), cam = $("cam"), codeEl = $("code"), ac = $("ac"), glow = $("glow");
 
   // ---------- parse code ----------
-  const raw = $("code-data").textContent.replace(/\r/g, "").replace(/^\n+|\s+$/g, "");
+  // Lines typed in with "Edit lines" are kept in this browser and win over the built-in ones.
+  const BUILT_IN = $("code-data").textContent;
+  const STORE_CODE = "lyricsjs.code", STORE_TIMES = "lyricsjs.timings";
+  const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+                  set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+  const clean = (t) => t.replace(/\r/g, "").replace(/^\n+|\s+$/g, "");
+  const raw = clean(store.get(STORE_CODE) ?? BUILT_IN);
   const LINES = raw.split("\n");
   const isLyric = LINES.map((l) => /[A-Za-z0-9]/.test(l));
   const lyricIdx = LINES.map((_, i) => i).filter((i) => isLyric[i]);
@@ -236,7 +263,9 @@ tomorrow.write(us, "softly");
   const allProps = [...new Set(TOKENS.flat().filter((t) => t.afterDot).map((t) => t.s))];
 
   // ---------- timing ----------
-  let starts = loadTimings(JSON.parse($("timings-data").textContent));
+  let starts = store.get(STORE_CODE) != null
+    ? loadTimings(JSON.parse(store.get(STORE_TIMES) || "null"))
+    : loadTimings(JSON.parse($("timings-data").textContent));
   function loadTimings(t) { return Array.isArray(t) && t.length === lyricIdx.length ? t.slice() : null; }
   function evenStarts(d) {
     const a = 0.5, b = Math.max(a + 1, (d || 20) - 2.5), step = (b - a) / Math.max(1, lyricIdx.length - 1);
@@ -418,13 +447,16 @@ tomorrow.write(us, "softly");
     const out = rec.slice(); let last = out[out.length - 1] || 0;
     while (out.length < lyricIdx.length) out.push(last = +(last + 1.5).toFixed(2));
     starts = out;
+    store.set(STORE_TIMES, JSON.stringify(starts));
     $("out").value = JSON.stringify(starts);
     $("panel").classList.add("open");
     if (partial) toast("Stopped early — the rest were spaced 1.5s apart", 4000);
   }
 
   $("dlBtn").addEventListener("click", () => {
-    const page = PRISTINE.replace(/(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/, `$1\n${JSON.stringify(starts)}\n$2`);
+    const page = PRISTINE
+      .replace(/(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/, `$1\n${JSON.stringify(starts)}\n$2`)
+      .replace(/(<script id="code-data" type="text\/plain">)[\s\S]*?(<\/script>)/, () => `<script id="code-data" type="text/plain">\n${raw.replace(/<\/script/gi, "<\\/script")}\n<\/script>`);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([page], { type: "text/html" })); a.download = "index.html"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -438,6 +470,7 @@ tomorrow.write(us, "softly");
   $("closeBtn").addEventListener("click", () => $("panel").classList.remove("open"));
 
   addEventListener("keydown", (e) => {
+    if ($("editor").classList.contains("open")) { if (e.key === "Escape") $("editor").classList.remove("open"); return; }
     if ($("panel").classList.contains("open")) { if (e.key === "Escape") $("panel").classList.remove("open"); return; }
     if (e.target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) e.preventDefault();
     if (e.repeat) return;
@@ -453,6 +486,23 @@ tomorrow.write(us, "softly");
     else if (e.key === "ArrowRight") audio.currentTime += 3;
   });
   $("viewport").addEventListener("pointerdown", () => { if (recordingMode) mark(); });
+
+  // ---------- edit lines ----------
+  $("editBtn").addEventListener("click", (e) => {
+    e.stopPropagation(); audio.pause(); if (recordingMode) endRec();
+    $("editText").value = raw; $("editor").classList.add("open"); $("editText").focus();
+  });
+  $("editClose").addEventListener("click", () => $("editor").classList.remove("open"));
+  $("editSave").addEventListener("click", () => {
+    const text = clean($("editText").value);
+    if (!/[A-Za-z0-9]/.test(text)) return toast("Add at least one line with words");
+    if (text !== raw) { store.set(STORE_CODE, text); store.set(STORE_TIMES, null); }
+    location.reload();
+  });
+  $("editReset").addEventListener("click", () => {
+    if (!confirm("Remove your lines and go back to the built-in ones?")) return;
+    store.set(STORE_CODE, null); store.set(STORE_TIMES, null); location.reload();
+  });
 
   let toastT;
   function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), ms); }
