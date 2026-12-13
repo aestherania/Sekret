@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lyric Player</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #13286b;        /* deep blue */
+    --ink-soft: #3d5aa8;
+    --petal: #dfe7fb;
+    --petal-2: #c7d5f7;
+    --paper: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    font-family: "Archivo Narrow", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", sans-serif;
+  }
+
+  /* ---------- flowers ---------- */
+  #garden { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+  #garden svg { position: absolute; overflow: visible; }
+  .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway var(--d, 6s) ease-in-out infinite alternate; }
+  @keyframes sway { from { transform: rotate(calc(var(--a, 3deg) * -1)); } to { transform: rotate(var(--a, 3deg)); } }
+  .bloom { transform-box: fill-box; transform-origin: center; animation: bloom 1.1s cubic-bezier(.2,.9,.3,1.2) both; }
+  @keyframes bloom { from { transform: scale(0) rotate(-40deg); opacity: 0; } to { transform: scale(1) rotate(0); opacity: 1; } }
+  .fade-out { animation: fadeOut 1.2s ease forwards; }
+  @keyframes fadeOut { to { opacity: 0; transform: scale(.6); } }
+  .petal-fall { position: fixed; top: -30px; pointer-events: none; z-index: 0; animation: fall linear forwards; }
+  @keyframes fall {
+    0%   { transform: translate(0, 0) rotate(0deg); opacity: 0; }
+    10%  { opacity: .9; }
+    100% { transform: translate(var(--dx), 110vh) rotate(var(--rot)); opacity: 0; }
+  }
+
+  /* ---------- lyrics ---------- */
+  #stage {
+    position: fixed; inset: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0 8vw;
+  }
+  #line {
+    width: min(78vw, 560px);
+    margin-top: -8vh;
+    font-size: clamp(34px, 8.6vw, 76px);
+    line-height: 1.12;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    text-align: justify;
+    text-align-last: left;
+    word-spacing: .08em;
+  }
+  .w {
+    display: inline;
+    animation: wordIn .32s cubic-bezier(.2,.8,.2,1) both;
+  }
+  @keyframes wordIn {
+    from { opacity: 0; filter: blur(6px); }
+    to   { opacity: 1; filter: blur(0); }
+  }
+  .w > span { display: inline-block; animation: rise .32s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes rise { from { transform: translateY(.18em); } to { transform: none; } }
+
+  /* ---------- UI ---------- */
+  #start {
+    position: fixed; inset: 0; z-index: 5;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: rgba(255,255,255,.88);
+    backdrop-filter: blur(3px);
+    cursor: pointer; text-align: center;
+  }
+  #start h1 { margin: 0; font-size: clamp(36px, 9vw, 72px); font-weight: 600; }
+  #start p  { margin: 0; font-size: 18px; color: var(--ink-soft); }
+  #start.hidden { display: none; }
+
+  #bar {
+    position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    z-index: 4; display: flex; gap: 8px; align-items: center;
+    padding: 6px; border-radius: 999px;
+    background: rgba(255,255,255,.85); border: 1px solid #e3e8f5;
+    opacity: .25; transition: opacity .3s;
+  }
+  #bar:hover, body.recording #bar, body.paused #bar { opacity: 1; }
+  button {
+    font: inherit; font-size: 15px; color: var(--ink);
+    background: #fff; border: 1.5px solid var(--ink); border-radius: 999px;
+    padding: 7px 14px; cursor: pointer; white-space: nowrap;
+  }
+  button.primary { background: var(--ink); color: #fff; }
+  button:focus-visible { outline: 3px solid var(--petal-2); outline-offset: 2px; }
+  #time { font-size: 14px; min-width: 76px; text-align: center; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+  #recHint {
+    position: fixed; top: max(16px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    z-index: 4; display: none;
+    font-size: 16px; color: #fff; background: #c0263a; padding: 6px 14px; border-radius: 999px;
+    white-space: nowrap;
+  }
+  body.recording #recHint { display: block; }
+  #recHint b { font-weight: 600; text-decoration: underline; }
+
+  #panel {
+    position: fixed; inset: 0; z-index: 6; display: none;
+    align-items: center; justify-content: center; background: rgba(255,255,255,.9);
+  }
+  #panel.open { display: flex; }
+  #panel .card {
+    width: min(92vw, 620px); background: #fff; border: 1.5px solid var(--ink); border-radius: 16px;
+    padding: 20px; display: flex; flex-direction: column; gap: 12px;
+  }
+  #panel h2 { margin: 0; font-size: 26px; font-weight: 600; }
+  #panel p { margin: 0; color: var(--ink-soft); font-size: 16px; line-height: 1.4; }
+  #panel textarea {
+    width: 100%; height: 180px; font: 13px/1.4 ui-monospace, Menlo, monospace; color: var(--ink);
+    border: 1px solid #d6ddf0; border-radius: 8px; padding: 10px; resize: vertical;
+  }
+  #panel .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #toast {
+    position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 7;
+    background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 15px;
+    opacity: 0; transition: opacity .3s; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body class="paused">
+
+<div id="garden" aria-hidden="true"></div>
+<div id="stage"><div id="line" aria-live="polite"></div></div>
+
+<div id="start" role="button" tabindex="0">
+  <h1>tap to play</h1>
+  <p>space = play / pause &nbsp;·&nbsp; R = tap-along mode</p>
+</div>
+
+<div id="recHint">● REC — tap / space for: <b id="nextWord"></b> &nbsp;(Esc to stop)</div>
+
+<div id="bar">
+  <button id="playBtn" class="primary">Play</button>
+  <button id="restartBtn">Restart</button>
+  <span id="time">0:00</span>
+  <button id="recBtn">Tap along</button>
+</div>
+
+<div id="panel">
+  <div class="card">
+    <h2>Timings recorded</h2>
+    <p>They're already playing on this page. To keep them for good, download the new <b>index.html</b>
+       (it has the timings saved in the code) and replace this file with it. Or copy the block below
+       and paste it over the <code>TIMINGS</code> block in the source.</p>
+    <textarea id="out" readonly></textarea>
+    <div class="row">
+      <button class="primary" id="dlBtn">Download index.html</button>
+      <button id="copyBtn">Copy timings</button>
+      <button id="previewBtn">Preview from start</button>
+      <button id="closeBtn">Close</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<audio id="audio" src="song.mp3" preload="auto"></audio>
+
+<!-- ============================================================
+     YOUR LYRICS — one line per entry. Each line clears the screen.
+     Words are split on spaces.
+     ============================================================ -->
+<script id="lyrics-data" type="application/json">
+[
+  "Placeholder line one goes right here",
+  "This is where the second line will be",
+  "Words appear one at a time",
+  "Then the screen clears for the next",
+  "Replace these with your own lyrics",
+  "And tap along to set the timing"
+]
+</script>
+
+<!-- ============================================================
+     TIMINGS — seconds into song.mp3 when each word appears.
+     One array per lyric line. Written by "Tap along" mode.
+     Set to null to auto-spread the words evenly over the song.
+     ============================================================ -->
+<script id="timings-data" type="application/json">
+null
+</script>
+
+<script>
+(() => {
+  // Snapshot of the untouched page, used to write a new index.html with saved timings.
+  const PRISTINE = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+
+  const $ = (id) => document.getElementById(id);
+  const audio = $("audio"), lineEl = $("line"), garden = $("garden");
+
+  const LYRICS = JSON.parse($("lyrics-data").textContent);
+  const lines = LYRICS.map((l) => l.trim().split(/\s+/).filter(Boolean));
+  const wordCount = lines.reduce((n, l) => n + l.length, 0);
+
+  let timings = validTimings(JSON.parse($("timings-data").textContent)) || null;
+
+  function validTimings(t) {
+    if (!Array.isArray(t) || t.length !== lines.length) return null;
+    for (let i = 0; i < lines.length; i++)
+      if (!Array.isArray(t[i]) || t[i].length !== lines[i].length) return null;
+    return t;
+  }
+
+  function evenTimings(duration) {
+    const start = 0.4, end = Math.max(start + 1, (duration || 20) - 0.6);
+    const step = (end - start) / wordCount;
+    let k = 0;
+    return lines.map((l) => l.map(() => +(start + step * k++).toFixed(2)));
+  }
+
+  function ensureTimings() {
+    if (!timings) timings = evenTimings(audio.duration);
+  }
+
+  // ---------- rendering ----------
+  let shownLine = -1, shownWords = 0;
+
+  function positionAt(t) {
+    // Which line (latest whose first word has started) and how many of its words are visible.
+    let li = -1;
+    for (let i = 0; i < timings.length; i++) {
+      if (timings[i].length && timings[i][0] <= t) li = i; else break;
+    }
+    if (li < 0) return { li: -1, n: 0 };
+    let n = 0;
+    while (n < timings[li].length && timings[li][n] <= t) n++;
+    return { li, n };
+  }
+
+  function render(li, n) {
+    if (li !== shownLine) {
+      lineEl.textContent = "";
+      shownLine = li; shownWords = 0;
+      if (li >= 0) onNewLine(li);
+    }
+    if (n < shownWords) { lineEl.textContent = ""; shownWords = 0; }
+    while (shownWords < n) {
+      const w = document.createElement("span");
+      w.className = "w";
+      const inner = document.createElement("span");
+      inner.textContent = lines[li][shownWords];
+      w.appendChild(inner);
+      if (shownWords > 0) lineEl.appendChild(document.createTextNode(" "));
+      lineEl.appendChild(w);
+      shownWords++;
+    }
+  }
+
+  // ---------- flowers ----------
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+
+  function flowerHead(g, kind, r) {
+    const ink = "#13286b";
+    const fills = ["#dfe7fb", "#c7d5f7", "#ffffff", "#e9eefc"];
+    const fill = fills[Math.floor(Math.random() * fills.length)];
+    if (kind === "daisy") {
+      const n = 11 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < n; i++) {
+        const p = el("ellipse", { cx: 0, cy: -r * 0.62, rx: r * 0.17, ry: r * 0.42,
+          fill: "#fff", stroke: ink, "stroke-width": 1.4, transform: `rotate(${(360 / n) * i})` });
+        g.appendChild(p);
+      }
+      g.appendChild(el("circle", { r: r * 0.26, fill: "#c7d5f7", stroke: ink, "stroke-width": 1.4 }));
+    } else if (kind === "forgetmenot") {
+      for (let i = 0; i < 5; i++) {
+        g.appendChild(el("circle", { cx: 0, cy: -r * 0.48, r: r * 0.42, fill, stroke: ink,
+          "stroke-width": 1.4, transform: `rotate(${72 * i})` }));
+      }
+      g.appendChild(el("circle", { r: r * 0.2, fill: "#fff", stroke: ink, "stroke-width": 1.4 }));
+      g.appendChild(el("circle", { r: r * 0.07, fill: ink }));
+    } else { // tulip-ish cup
+      const d = `M ${-r*.6} ${-r*.1} Q ${-r*.7} ${-r*1.1} ${-r*.25} ${-r*1.05} L 0 ${-r*.55} L ${r*.25} ${-r*1.05} Q ${r*.7} ${-r*1.1} ${r*.6} ${-r*.1} Q 0 ${r*.55} ${-r*.6} ${-r*.1} Z`;
+      g.appendChild(el("path", { d, fill, stroke: ink, "stroke-width": 1.5, "stroke-linejoin": "round" }));
+      g.appendChild(el("path", { d: `M 0 ${-r*.55} L 0 ${r*.15}`, stroke: ink, "stroke-width": 1.1, fill: "none" }));
+    }
+  }
+
+  // A whole flower on a stem, anchored at (x, y) = stem base.
+  function makeFlower({ x, y, h, r, kind, lean = 0, bloom = false, cls = "" }) {
+    const w = r * 4 + Math.abs(lean) * 2 + 40;
+    const svg = el("svg", { width: w, height: h + r * 2 + 20, viewBox: `${-w/2} ${-h - r*1.6} ${w} ${h + r*2 + 20}` });
+    svg.style.left = (x - w / 2) + "px";
+    svg.style.top = (y - h - r * 1.6) + "px";
+    if (cls) svg.classList.add(cls);
+    const plant = el("g", { class: "sway" });
+    plant.style.setProperty("--d", rnd(4.5, 8).toFixed(2) + "s");
+    plant.style.setProperty("--a", rnd(1.5, 4).toFixed(2) + "deg");
+    plant.style.animationDelay = (-rnd(0, 6)).toFixed(2) + "s";
+    const ink = "#13286b";
+    const tipX = lean, tipY = -h;
+    plant.appendChild(el("path", { d: `M 0 0 Q ${lean * 0.2 + rnd(-12, 12)} ${-h * 0.55} ${tipX} ${tipY}`,
+      stroke: ink, "stroke-width": 1.8, fill: "none", "stroke-linecap": "round" }));
+    // a leaf or two
+    const leaves = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < leaves; i++) {
+      const ly = -h * rnd(0.25, 0.6), side = i % 2 ? -1 : 1, lx = lean * (-ly / h) * 0.5;
+      const L = rnd(18, 30);
+      plant.appendChild(el("path", {
+        d: `M ${lx} ${ly} q ${side * L * .5} ${-L * .7} ${side * L} ${-L * .35} q ${-side * L * .45} ${L * .5} ${-side * L} ${L * .35} Z`,
+        fill: "#e9eefc", stroke: ink, "stroke-width": 1.3, "stroke-linejoin": "round" }));
+    }
+    const head = el("g", { transform: `translate(${tipX} ${tipY}) rotate(${lean * 0.25})` });
+    const inner = el("g", bloom ? { class: "bloom" } : {});
+    flowerHead(inner, kind, r);
+    head.appendChild(inner);
+    plant.appendChild(head);
+    svg.appendChild(plant);
+    garden.appendChild(svg);
+    return svg;
+  }
+
+  const KINDS = ["daisy", "forgetmenot", "tulip"];
+
+  function plantBorder() {
+    garden.innerHTML = "";
+    const W = innerWidth, H = innerHeight;
+    const s = Math.min(1.25, Math.max(0.65, Math.min(W, H) / 700));
+    // bottom-left and bottom-right bouquets
+    for (const side of [-1, 1]) {
+      const baseX = side < 0 ? W * 0.08 : W * 0.92;
+      for (let i = 0; i < 4; i++) {
+        makeFlower({
+          x: baseX + side * -i * 22 * s + rnd(-6, 6),
+          y: H + 6,
+          h: rnd(110, 210) * s,
+          r: rnd(14, 22) * s,
+          kind: KINDS[(i + (side > 0 ? 1 : 0)) % 3],
+          lean: side * -rnd(5, 35) * s,
+        });
+      }
+    }
+    // a couple of small ones along the top corners, hanging down
+    for (const side of [-1, 1]) {
+      const f = makeFlower({ x: side < 0 ? W * 0.1 : W * 0.9, y: 0, h: rnd(60, 100) * s, r: rnd(10, 15) * s,
+        kind: "forgetmenot", lean: side * -12 });
+      f.style.transform = "scaleY(-1)";
+      f.style.top = "-6px";
+    }
+  }
+
+  let lineBlooms = [];
+  function onNewLine(li) {
+    // retire the previous line's blooms, add fresh ones
+    lineBlooms.forEach((f) => { f.classList.add("fade-out"); setTimeout(() => f.remove(), 1200); });
+    lineBlooms = [];
+    const W = innerWidth, H = innerHeight;
+    const s = Math.min(1.1, Math.max(0.6, Math.min(W, H) / 700));
+    const count = 2;
+    for (let i = 0; i < count; i++) {
+      const left = (li + i) % 2 === 0;
+      lineBlooms.push(makeFlower({
+        x: left ? rnd(W * 0.16, W * 0.3) : rnd(W * 0.7, W * 0.84),
+        y: H + 6,
+        h: rnd(70, 130) * s,
+        r: rnd(11, 17) * s,
+        kind: KINDS[(li + i) % 3],
+        lean: rnd(-20, 20),
+        bloom: true,
+      }));
+    }
+    for (let i = 0; i < 5; i++) setTimeout(dropPetal, i * 180);
+  }
+
+  function dropPetal() {
+    const svg = el("svg", { width: 18, height: 14, viewBox: "-9 -7 18 14" });
+    svg.appendChild(el("ellipse", { rx: 7, ry: 4.5, fill: Math.random() < .5 ? "#dfe7fb" : "#fff",
+      stroke: "#13286b", "stroke-width": 1.1 }));
+    svg.classList.add("petal-fall");
+    svg.style.left = rnd(0, innerWidth) + "px";
+    svg.style.setProperty("--dx", rnd(-120, 120) + "px");
+    svg.style.setProperty("--rot", rnd(-540, 540) + "deg");
+    svg.style.animationDuration = rnd(5, 9) + "s";
+    document.body.appendChild(svg);
+    setTimeout(() => svg.remove(), 9500);
+  }
+
+  plantBorder();
+  let rT;
+  addEventListener("resize", () => { clearTimeout(rT); rT = setTimeout(plantBorder, 200); });
+
+  // ---------- playback loop ----------
+  const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  function tick() {
+    const t = audio.currentTime;
+    $("time").textContent = fmt(t);
+    if (!recording) {
+      ensureTimings();
+      const { li, n } = positionAt(t);
+      render(li, n);
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  audio.addEventListener("loadedmetadata", () => { if (!validTimings(timings)) timings = null; ensureTimings(); });
+  audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
+  audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
+  audio.addEventListener("ended", () => { if (recording) finishRecording(); });
+  audio.addEventListener("error", () => toast("Couldn't load song.mp3 — put it next to index.html", 5000));
+
+  function play() {
+    $("start").classList.add("hidden");
+    audio.play().catch(() => toast("Tap again to start audio"));
+  }
+  function togglePlay() { audio.paused ? play() : audio.pause(); }
+  function restart() { audio.currentTime = 0; shownLine = -2; play(); }
+
+  $("start").addEventListener("click", play);
+  $("playBtn").addEventListener("click", (e) => { e.stopPropagation(); togglePlay(); });
+  $("restartBtn").addEventListener("click", (e) => { e.stopPropagation(); if (recording) stopRecording(); restart(); });
+  $("recBtn").addEventListener("click", (e) => { e.stopPropagation(); recording ? stopRecording() : startRecording(); });
+
+  // ---------- tap-along recording ----------
+  let recording = false, rec = [], recLine = 0, recWord = 0;
+
+  function startRecording() {
+    recording = true;
+    rec = lines.map(() => []);
+    recLine = 0; recWord = 0;
+    document.body.classList.add("recording");
+    $("recBtn").textContent = "Stop rec";
+    lineEl.textContent = ""; shownLine = -1; shownWords = 0;
+    updateHint();
+    audio.currentTime = 0;
+    play();
+  }
+
+  function updateHint() {
+    $("nextWord").textContent = recLine < lines.length ? lines[recLine][recWord] : "done";
+  }
+
+  function mark() {
+    if (!recording || recLine >= lines.length) return;
+    if (audio.paused) { play(); return; }
+    rec[recLine].push(+audio.currentTime.toFixed(2));
+    recWord++;
+    render(recLine, recWord);
+    if (recWord >= lines[recLine].length) { recLine++; recWord = 0; }
+    updateHint();
+    if (recLine >= lines.length) setTimeout(finishRecording, 600);
+  }
+
+  function undoMark() {
+    if (!recording) return;
+    if (recWord === 0 && recLine === 0) return;
+    if (recWord === 0) { recLine--; recWord = lines[recLine].length; }
+    recWord--;
+    const t = rec[recLine].pop();
+    audio.currentTime = Math.max(0, t - 1.5);
+    shownLine = -1; render(recLine, recWord);
+    updateHint();
+  }
+
+  function stopRecording() {
+    recording = false;
+    document.body.classList.remove("recording");
+    $("recBtn").textContent = "Tap along";
+    audio.pause();
+    shownLine = -2;
+    if (rec.some((l) => l.length)) finishRecording(true);
+  }
+
+  function finishRecording(partial) {
+    recording = false;
+    document.body.classList.remove("recording");
+    $("recBtn").textContent = "Tap along";
+    audio.pause();
+    // Fill any un-tapped words (if stopped early) by spacing them after the last tap.
+    let last = 0;
+    const filled = lines.map((l, i) => l.map((_, j) => {
+      if (rec[i][j] != null) return (last = rec[i][j]);
+      return (last = +(last + 0.45).toFixed(2));
+    }));
+    timings = filled;
+    shownLine = -2;
+    $("out").value = timingsJSON(filled);
+    $("panel").classList.add("open");
+    if (partial) toast("Stopped early — untapped words were spaced out after your last tap", 4000);
+  }
+
+  const timingsJSON = (t) => "[\n" + t.map((l) => `  [${l.join(", ")}]`).join(",\n") + "\n]";
+
+  $("dlBtn").addEventListener("click", () => {
+    const html = PRISTINE.replace(
+      /(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/,
+      `$1\n${timingsJSON(timings)}\n$2`
+    );
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    a.download = "index.html";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast("Saved — replace your index.html with the downloaded one");
+  });
+  $("copyBtn").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(timingsJSON(timings)); toast("Copied"); }
+    catch { $("out").select(); document.execCommand("copy"); toast("Copied"); }
+  });
+  $("previewBtn").addEventListener("click", () => { $("panel").classList.remove("open"); restart(); });
+  $("closeBtn").addEventListener("click", () => $("panel").classList.remove("open"));
+
+  // ---------- input ----------
+  addEventListener("keydown", (e) => {
+    if ($("panel").classList.contains("open")) { if (e.key === "Escape") $("panel").classList.remove("open"); return; }
+    if (e.target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) e.preventDefault();
+    if (e.repeat) return;
+    if (recording) {
+      if (e.key === " " || e.key === "Enter" || e.key === "j" || e.key === "J") { e.preventDefault(); mark(); }
+      else if (e.key === "Backspace") { e.preventDefault(); undoMark(); }
+      else if (e.key === "Escape") stopRecording();
+      return;
+    }
+    if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "r" || e.key === "R") startRecording();
+    else if (e.key === "ArrowLeft") audio.currentTime = Math.max(0, audio.currentTime - 3);
+    else if (e.key === "ArrowRight") audio.currentTime = audio.currentTime + 3;
+  });
+  // tap anywhere on the stage = mark a word while recording
+  $("stage").addEventListener("pointerdown", () => { if (recording) mark(); });
+
+  let toastT;
+  function toast(msg, ms = 2200) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), ms);
+  }
+})();
+</script>
+</body>
+</html>
