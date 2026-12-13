@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>lyrics.js</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #07080b;
+    --text: #e9e6df;
+    --kw: #ff5b4a;      /* if, else, ===            */
+    --str: #ffb04a;     /* "strings"                */
+    --fn: #ff5b4a;      /* .calls(                  */
+    --call: #ffb04a;    /* I.dontDoThis( -> orange  */
+    --prop: #7fb0ff;    /* .properties              */
+    --com: #7d8aa6;     /* // comments              */
+    --num: #c9a7ff;
+    --gutter: #3a4050;
+    --cursor: #ff2a2a;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ---------- 3D camera ---------- */
+  #viewport { position: fixed; inset: 0; perspective: 900px; overflow: hidden; }
+  #cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+  #code { position: relative; font-size: 22px; line-height: 1.75; white-space: pre; }
+  .ln { transition: opacity .5s, filter .5s; }
+  .ln.dim { opacity: .38; filter: blur(.6px); }
+  .gut { display: inline-block; width: 3.2em; color: var(--gutter); font-size: .62em; vertical-align: .25em; user-select: none; }
+  .kw { color: var(--kw); } .str { color: var(--str); } .fn { color: var(--fn); }
+  .call { color: var(--call); } .prop { color: var(--prop); } .com { color: var(--com); }
+  .num { color: var(--num); }
+  .op { color: var(--kw); }
+  .cursor {
+    display: inline-block; width: .55em; height: 1.15em; vertical-align: -.2em; margin-left: 1px;
+    background: var(--cursor); box-shadow: 0 0 10px rgba(255,40,40,.7);
+  }
+  .cursor.blink { animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  #ac {
+    position: absolute; display: none; z-index: 2;
+    background: #161a24; border: 1px solid #262c3b; border-radius: 4px; padding: 3px 0;
+    font-size: 13px; line-height: 1.5; box-shadow: 0 8px 24px rgba(0,0,0,.6);
+  }
+  #ac div { padding: 0 10px; color: #8d97ad; }
+  #ac div:first-child { background: #252c3d; color: #c9d4ee; }
+
+  /* ---------- atmosphere ---------- */
+  #glow {
+    position: fixed; width: 60vmax; height: 60vmax; left: 50%; top: 50%;
+    transform: translate(-50%, -50%); pointer-events: none; opacity: 0; transition: opacity 1.2s;
+    background: radial-gradient(circle, rgba(255,170,60,.95) 0 1.4%, rgba(255,140,40,.45) 2.2%, rgba(255,110,30,.16) 14%, transparent 45%);
+    mix-blend-mode: screen;
+  }
+  #glow.on { opacity: 1; }
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 50%, transparent 35%, rgba(0,0,0,.85) 100%);
+  }
+  #grain {
+    position: fixed; inset: -50%; pointer-events: none; opacity: .06;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    animation: grain 1s steps(4) infinite;
+  }
+  @keyframes grain { 25% { transform: translate(-3%, 2%); } 50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -1%); } }
+
+  /* ---------- UI ---------- */
+  #start {
+    position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    background: rgba(7,8,11,.82); cursor: pointer; text-align: center;
+  }
+  #start h1 { margin: 0; font-weight: 500; font-size: clamp(22px, 6vw, 40px); }
+  #start h1 .kw { color: var(--kw); } #start h1 .str { color: var(--str); }
+  #start p { margin: 0; color: var(--com); font-size: 14px; }
+  #start.hidden { display: none; }
+
+  #bar {
+    position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    z-index: 4; display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 10px;
+    background: rgba(18,20,28,.85); border: 1px solid #23283a; opacity: .2; transition: opacity .3s;
+  }
+  #bar:hover, body.paused #bar, body.recording #bar { opacity: 1; }
+  button {
+    font: inherit; font-size: 13px; color: var(--text); background: #171b26; border: 1px solid #2c3346;
+    border-radius: 6px; padding: 7px 12px; cursor: pointer; white-space: nowrap;
+  }
+  button.primary { background: var(--kw); border-color: var(--kw); color: #fff; }
+  #time { font-size: 12px; color: var(--com); min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+
+  #recHint {
+    position: fixed; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 4;
+    display: none; max-width: 92vw; text-align: center;
+    font-size: 13px; background: #2a0d10; border: 1px solid #ff3b3b; color: #ffd6d6; padding: 8px 12px; border-radius: 8px;
+  }
+  body.recording #recHint { display: block; }
+  #recHint code { color: #fff; }
+
+  #panel { position: fixed; inset: 0; z-index: 6; display: none; align-items: center; justify-content: center; background: rgba(5,6,9,.88); }
+  #panel.open { display: flex; }
+  #panel .card { width: min(92vw, 600px); background: #10131b; border: 1px solid #2c3346; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  #panel h2 { margin: 0; font-size: 18px; font-weight: 500; }
+  #panel p { margin: 0; color: #9aa5bd; font-size: 13px; line-height: 1.55; }
+  #panel textarea { width: 100%; height: 130px; background: #07080b; color: var(--str); border: 1px solid #2c3346; border-radius: 6px; padding: 10px; font: 12px/1.5 inherit; font-family: inherit; resize: vertical; }
+  #panel .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  #toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 7; background: #171b26; border: 1px solid #2c3346; padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body class="paused">
+
+<div id="viewport"><div id="cam"><div id="code"></div><div id="ac"></div></div></div>
+<div id="glow"></div>
+<div id="vignette"></div>
+<div id="grain"></div>
+
+<div id="start" role="button" tabindex="0">
+  <h1><span class="kw">play</span>(<span class="str">"lyrics.js"</span>);</h1>
+  <p>tap to start · space = play/pause · R = tap-along</p>
+</div>
+
+<div id="recHint">● REC — tap / space when this line starts:<br><code id="nextLine"></code><br><small>Backspace = undo · Esc = stop</small></div>
+
+<div id="bar">
+  <button id="playBtn" class="primary">Play</button>
+  <button id="restartBtn">Restart</button>
+  <span id="time">0:00</span>
+  <button id="recBtn">Tap along</button>
+</div>
+
+<div id="panel">
+  <div class="card">
+    <h2>// timings recorded</h2>
+    <p>They're already running on this page. To keep them, download the new <b>index.html</b> (timings saved
+       inside the code) and replace this file with it — or copy them and paste over the <code>timings-data</code> block.</p>
+    <textarea id="out" readonly></textarea>
+    <div class="row">
+      <button class="primary" id="dlBtn">Download index.html</button>
+      <button id="copyBtn">Copy timings</button>
+      <button id="previewBtn">Preview from start</button>
+      <button id="closeBtn">Close</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<audio id="audio" src="song.mp3" preload="auto"></audio>
+
+<!-- ==================================================================
+     YOUR LYRICS, WRITTEN AS CODE. Plain text, one line per line.
+     - Indent with spaces; it's kept.
+     - Lines with no letters/numbers (like "}" or blank) type themselves
+       automatically right after the line before — you don't tap them.
+     - Lines starting with // are "comment" lines: the camera tilts back
+       and a warm glow lights up, like the dramatic part of the video.
+     ================================================================== -->
+<script id="code-data" type="text/plain">
+if ("placeholder" === yourFirstLine) {
+  replace.this(withYourLyric);
+}
+
+if (you.areReady) {
+  type(every, word.onTheBeat);
+}
+// a comment line glows like this
+// and the camera leans back
+
+the.end(of, "the song");
+</script>
+
+<!-- ==================================================================
+     TIMINGS — seconds into song.mp3 when each lyric line starts typing.
+     One number per line that has letters (auto lines are skipped).
+     Written by "Tap along". Use null to spread lines evenly.
+     ================================================================== -->
+<script id="timings-data" type="application/json">
+null
+</script>
+
+<script>
+(() => {
+  const PRISTINE = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+  const $ = (id) => document.getElementById(id);
+  const audio = $("audio"), cam = $("cam"), codeEl = $("code"), ac = $("ac"), glow = $("glow");
+
+  // ---------- parse code ----------
+  const raw = $("code-data").textContent.replace(/\r/g, "").replace(/^\n+|\s+$/g, "");
+  const LINES = raw.split("\n");
+  const isLyric = LINES.map((l) => /[A-Za-z0-9]/.test(l));
+  const lyricIdx = LINES.map((_, i) => i).filter((i) => isLyric[i]);
+  const isComment = LINES.map((l) => /^\s*\/\//.test(l));
+
+  // ---------- syntax highlighting ----------
+  const KW = new Set(["if","else","for","while","return","const","let","var","function","new","true","false","null","await","async","break","continue","switch","case","try","catch","throw","of","in","do"]);
+  const TOK = /(\/\/.*$)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)|(===|!==|==|=>|&&|\|\||[=!<>+\-*\/%]=?)|(\s+)|([\s\S])/g;
+  function tokenize(line) {
+    const out = []; let m; TOK.lastIndex = 0;
+    while ((m = TOK.exec(line))) {
+      const s = m[0]; let c = "";
+      if (m[1]) c = "com"; else if (m[2]) c = "str"; else if (m[3]) c = "num";
+      else if (m[4]) {
+        const before = line.slice(0, m.index).trimEnd().slice(-1);
+        const after = line.slice(m.index + s.length).trimStart()[0];
+        if (before === "." && after === "(") c = KW.has(s) || /^[a-z]+$/.test(s) ? "fn" : "call";
+        else if (before === ".") c = "prop";
+        else if (after === "(") c = "call";
+        else if (KW.has(s)) c = "kw";
+      } else if (m[5]) c = "op";
+      out.push({ s, c, at: m.index, ident: !!m[4], afterDot: m[4] && line.slice(0, m.index).trimEnd().endsWith(".") });
+    }
+    return out;
+  }
+  const TOKENS = LINES.map(tokenize);
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function html(li, n) {
+    let left = n, h = "";
+    for (const t of TOKENS[li]) {
+      if (left <= 0) break;
+      const piece = t.s.slice(0, left); left -= piece.length;
+      h += t.c ? `<span class="${t.c}">${esc(piece)}</span>` : esc(piece);
+    }
+    return h;
+  }
+  const allProps = [...new Set(TOKENS.flat().filter((t) => t.afterDot).map((t) => t.s))];
+
+  // ---------- timing ----------
+  let starts = loadTimings(JSON.parse($("timings-data").textContent));
+  function loadTimings(t) { return Array.isArray(t) && t.length === lyricIdx.length ? t.slice() : null; }
+  function evenStarts(d) {
+    const a = 0.5, b = Math.max(a + 1, (d || 20) - 2.5), step = (b - a) / Math.max(1, lyricIdx.length - 1);
+    return lyricIdx.map((_, k) => +(a + step * k).toFixed(2));
+  }
+
+  // Build [start, end] for every line from the lyric-line start times (may be partial while recording).
+  function schedule(st, dur) {
+    const sch = LINES.map(() => null);
+    let k = 0, prevEnd = 0;
+    for (let i = 0; i < LINES.length; i++) {
+      const len = LINES[i].length;
+      if (isLyric[i]) {
+        if (k >= st.length) break;
+        const s = st[k], ns = st[k + 1];
+        const natural = Math.max(0.25, len * 0.075);
+        let e = ns != null ? s + Math.min(Math.max((ns - s) * 0.8, 0.2), len * 0.13)
+                           : s + Math.min(natural * 1.3, Math.max(0.3, (dur || s + 5) - s - 0.4));
+        if (recordingMode && ns == null) e = s + natural;
+        sch[i] = [s, Math.max(e, s + 0.15)];
+        prevEnd = sch[i][1]; k++;
+      } else {
+        const s = prevEnd + 0.05, e = s + Math.max(0.04, len * 0.035);
+        sch[i] = [s, e]; prevEnd = e;
+      }
+    }
+    return sch;
+  }
+
+  // ---------- render ----------
+  const lineEls = LINES.map((_, i) => {
+    const d = document.createElement("div"); d.className = "ln"; d.style.display = "none";
+    d.innerHTML = `<span class="gut">${String(i + 1).padStart(2, "0")}</span><span class="tx"></span>`;
+    codeEl.appendChild(d); return d;
+  });
+  const cursor = document.createElement("span"); cursor.className = "cursor";
+  const shown = LINES.map(() => -1);
+
+  function setLine(i, n) {
+    if (shown[i] === n) return;
+    shown[i] = n;
+    lineEls[i].style.display = n < 0 ? "none" : "";
+    if (n >= 0) lineEls[i].lastChild.innerHTML = html(i, n);
+  }
+
+  // Camera "shots" per lyric line — cycle through for variety.
+  const SHOTS = [
+    { s: 2.3, rx: 6,  ry: -16, ax: .62, ay: .42 },
+    { s: 2.0, rx: -4, ry: 12,  ax: .60, ay: .46 },
+    { s: 2.6, rx: 14, ry: -6,  ax: .64, ay: .44 },
+    { s: 1.8, rx: 2,  ry: 20,  ax: .58, ay: .48 },
+    { s: 2.4, rx: -8, ry: -10, ax: .62, ay: .40 },
+  ];
+  const COMMENT_SHOT = { s: 2.2, rx: 48, ry: -8, ax: .6, ay: .58 };
+  const cs = { x: 0, y: 0, s: 1.6, rx: 0, ry: 0, ax: .6, ay: .45 };
+  let lastT = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+    const t = audio.currentTime;
+    $("time").textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+    const st = recordingMode ? rec : (starts || (starts = evenStarts(audio.duration)));
+    const sch = schedule(st, audio.duration);
+
+    let cur = -1, curN = 0, lastEnd = 0;
+    for (let i = 0; i < LINES.length; i++) {
+      const p = sch[i];
+      if (!p || t < p[0]) { setLine(i, -1); continue; }
+      const n = Math.round(Math.min(1, (t - p[0]) / (p[1] - p[0])) * LINES[i].length);
+      setLine(i, n); cur = i; curN = n; lastEnd = p[1];
+    }
+    const allDone = !recordingMode && sch[LINES.length - 1] && (audio.ended || t > sch[LINES.length - 1][1] + 0.9);
+
+    // cursor + focus
+    const host = cur >= 0 ? lineEls[cur].lastChild : null;
+    if (host && cursor.parentNode !== host) host.appendChild(cursor);
+    else if (host && cursor !== host.lastChild) host.appendChild(cursor);
+    if (cur < 0) { lineEls[0].style.display = ""; lineEls[0].lastChild.appendChild(cursor); }
+    cursor.classList.toggle("blink", cur < 0 || curN >= LINES[cur].length);
+    lineEls.forEach((el, i) => el.classList.toggle("dim", !allDone && i !== cur && cur >= 0));
+
+    // autocomplete popup while typing a .property
+    ac.style.display = "none";
+    if (cur >= 0 && curN < LINES[cur].length && !allDone) {
+      const tok = TOKENS[cur].find((tk) => tk.afterDot && curN > tk.at && curN < tk.at + tk.s.length);
+      if (tok) {
+        const alt = allProps.find((p) => p !== tok.s && p[0] === tok.s[0]) || allProps.find((p) => p !== tok.s);
+        ac.innerHTML = `<div>${esc(tok.s)}</div>` + (alt ? `<div>${esc(alt)}</div>` : "");
+        ac.style.display = "block";
+        ac.style.left = (cursor.offsetLeft - 20) + "px";
+        ac.style.top = (cursor.offsetTop + cursor.offsetHeight + 6) + "px";
+      }
+    }
+
+    // camera target
+    const W = innerWidth, H = innerHeight;
+    let tg;
+    if (allDone) {
+      const w = codeEl.offsetWidth, h = codeEl.offsetHeight;
+      tg = { x: w / 2, y: h / 2, s: Math.min(W * 0.92 / w, H * 0.75 / h, 1.4), rx: 0, ry: 0, ax: .5, ay: .5 };
+    } else {
+      const k = cur >= 0 ? lyricIdx.filter((i) => i <= cur).length - 1 : 0;
+      const shot = cur >= 0 && isComment[cur] ? COMMENT_SHOT : SHOTS[Math.max(0, k) % SHOTS.length];
+      const mob = Math.min(1, W / 700) * 0.55 + 0.45; // smaller zoom on narrow screens
+      tg = { x: cursor.offsetLeft, y: cursor.offsetTop + cursor.offsetHeight / 2, ...shot, s: shot.s * mob };
+    }
+    const f = 1 - Math.pow(0.0025, dt);           // smoothing
+    const fs = 1 - Math.pow(0.03, dt);            // slower for rotation/zoom
+    cs.x += (tg.x - cs.x) * f; cs.y += (tg.y - cs.y) * f;
+    for (const k of ["s", "rx", "ry", "ax", "ay"]) cs[k] += (tg[k] - cs[k]) * (allDone ? f * .5 : fs);
+    cam.style.transform =
+      `translate(${W * cs.ax}px, ${H * cs.ay}px) rotateX(${cs.rx}deg) rotateY(${cs.ry}deg) scale(${cs.s}) translate(${-cs.x}px, ${-cs.y}px)`;
+
+    glow.classList.toggle("on", cur >= 0 && isComment[cur] && !allDone);
+    if (isComment[cur]) { glow.style.left = (W * cs.ax - 40) + "px"; glow.style.top = (H * cs.ay - 10) + "px"; }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- playback ----------
+  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; });
+  audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
+  audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
+  audio.addEventListener("ended", () => { if (recordingMode) finishRecording(); });
+  audio.addEventListener("error", () => toast("Couldn't load song.mp3 — put it next to index.html", 5000));
+
+  function play() { $("start").classList.add("hidden"); audio.play().catch(() => toast("Tap again to start audio")); }
+  function togglePlay() { audio.paused ? play() : audio.pause(); }
+  function restart() { audio.currentTime = 0; play(); }
+
+  $("start").addEventListener("click", play);
+  $("playBtn").addEventListener("click", (e) => { e.stopPropagation(); togglePlay(); });
+  $("restartBtn").addEventListener("click", (e) => { e.stopPropagation(); if (recordingMode) stopRecording(); restart(); });
+  $("recBtn").addEventListener("click", (e) => { e.stopPropagation(); recordingMode ? stopRecording() : startRecording(); });
+
+  // ---------- tap-along ----------
+  let recordingMode = false, rec = [];
+  function hint() { $("nextLine").textContent = rec.length < lyricIdx.length ? LINES[lyricIdx[rec.length]].trim() : "done ✓"; }
+  function startRecording() {
+    recordingMode = true; rec = [];
+    document.body.classList.add("recording"); $("recBtn").textContent = "Stop rec";
+    hint(); audio.currentTime = 0; play();
+  }
+  function mark() {
+    if (!recordingMode || rec.length >= lyricIdx.length) return;
+    if (audio.paused) { play(); return; }
+    rec.push(+audio.currentTime.toFixed(2)); hint();
+    if (rec.length >= lyricIdx.length) setTimeout(finishRecording, 2500);
+  }
+  function undo() {
+    if (!recordingMode || !rec.length) return;
+    const t = rec.pop(); audio.currentTime = Math.max(0, t - 2); hint();
+  }
+  function stopRecording() { if (rec.length) finishRecording(true); else endRec(); }
+  function endRec() { recordingMode = false; document.body.classList.remove("recording"); $("recBtn").textContent = "Tap along"; }
+  function finishRecording(partial) {
+    if (!recordingMode) return;
+    endRec(); audio.pause();
+    const out = rec.slice(); let last = out[out.length - 1] || 0;
+    while (out.length < lyricIdx.length) out.push(last = +(last + 1.5).toFixed(2));
+    starts = out;
+    $("out").value = JSON.stringify(starts);
+    $("panel").classList.add("open");
+    if (partial) toast("Stopped early — the rest were spaced 1.5s apart", 4000);
+  }
+
+  $("dlBtn").addEventListener("click", () => {
+    const page = PRISTINE.replace(/(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/, `$1\n${JSON.stringify(starts)}\n$2`);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([page], { type: "text/html" })); a.download = "index.html"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast("Saved — replace your index.html with the downloaded one");
+  });
+  $("copyBtn").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(JSON.stringify(starts)); } catch { $("out").select(); document.execCommand("copy"); }
+    toast("Copied");
+  });
+  $("previewBtn").addEventListener("click", () => { $("panel").classList.remove("open"); restart(); });
+  $("closeBtn").addEventListener("click", () => $("panel").classList.remove("open"));
+
+  addEventListener("keydown", (e) => {
+    if ($("panel").classList.contains("open")) { if (e.key === "Escape") $("panel").classList.remove("open"); return; }
+    if (e.target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) e.preventDefault();
+    if (e.repeat) return;
+    if (recordingMode) {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); mark(); }
+      else if (e.key === "Backspace") { e.preventDefault(); undo(); }
+      else if (e.key === "Escape") stopRecording();
+      return;
+    }
+    if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "r" || e.key === "R") startRecording();
+    else if (e.key === "ArrowLeft") audio.currentTime = Math.max(0, audio.currentTime - 3);
+    else if (e.key === "ArrowRight") audio.currentTime += 3;
+  });
+  $("viewport").addEventListener("pointerdown", () => { if (recordingMode) mark(); });
+
+  let toastT;
+  function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), ms); }
+})();
+</script>
+</body>
+</html>
