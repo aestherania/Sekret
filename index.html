@@ -189,6 +189,15 @@
     <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#c9d4ee">
       <input type="checkbox" id="editSteady"> Steady typing — same calm speed the whole song (ignores the timings)
     </label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:#c9d4ee">
+      Song speed:
+      <select id="editRate" style="font:inherit;background:#07080b;color:#e9e6df;border:1px solid #2c3346;border-radius:6px;padding:4px">
+        <option value="1">Normal</option>
+        <option value="0.85">Slowed (a bit slower)</option>
+        <option value="0.75">Very slowed</option>
+        <option value="0.65">Super slowed</option>
+      </select>
+    </label>
     <div class="row">
       <button class="primary" id="editSave">Save lines</button>
       <button id="editDl">Download index.html</button>
@@ -476,6 +485,14 @@ tomorrow.write(us, "softly");
   // ---------- playback ----------
   // Voice-following (analyzeVocals) is switched off: typing is smooth and steady instead.
   const FOLLOW_VOICE = false;
+  // Song speed: a "slowed" song stretches the music and the typing together, so they stay in sync.
+  let rate = parseFloat(store.get("lyricsjs.rate") || "1") || 1;
+  function applyRate() {
+    audio.defaultPlaybackRate = rate; audio.playbackRate = rate;
+    audio.preservesPitch = audio.mozPreservesPitch = audio.webkitPreservesPitch = false; // the dreamy "slowed" sound
+  }
+  applyRate();
+  audio.addEventListener("loadedmetadata", applyRate);
   audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; if (FOLLOW_VOICE) analyzeVocals(); });
   audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
@@ -659,6 +676,7 @@ tomorrow.write(us, "softly");
     e.stopPropagation(); audio.pause(); if (recordingMode) endRec();
     $("editText").value = raw; $("editTimes").value = starts ? JSON.stringify(starts) : "";
     $("editSteady").checked = steady;
+    $("editRate").value = String(rate);
     $("editor").classList.add("open"); $("editText").focus();
   });
   $("editClose").addEventListener("click", () => $("editor").classList.remove("open"));
@@ -666,6 +684,7 @@ tomorrow.write(us, "softly");
     const text = clean($("editText").value);
     if (!/[A-Za-z0-9]/.test(text)) return toast("Add at least one line with words");
     store.set("lyricsjs.steady", $("editSteady").checked ? "1" : "0");
+    store.set("lyricsjs.rate", $("editRate").value);
     const tRaw = $("editTimes").value.trim();
     let times = null;
     if (tRaw && tRaw !== JSON.stringify(starts)) {
