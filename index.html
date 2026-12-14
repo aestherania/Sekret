@@ -182,6 +182,7 @@
     <textarea id="editTimes" spellcheck="false" style="height:64px"></textarea>
     <div class="row">
       <button class="primary" id="editSave">Save lines</button>
+      <button id="editDl">Download index.html</button>
       <button id="editReset">Back to the built-in lines</button>
       <button id="editClose">Cancel</button>
     </div>
@@ -500,15 +501,18 @@ tomorrow.write(us, "softly");
     if (partial) toast("Stopped early — the rest were spaced 1.5s apart", 4000);
   }
 
-  $("dlBtn").addEventListener("click", () => {
+  $("dlBtn").addEventListener("click", downloadPage);
+  // A copy of this page with the current lines and timings written into it, ready to upload.
+  function downloadPage() {
+    if (!starts) starts = evenStarts(audio.duration);
     const page = PRISTINE
       .replace(/(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/, `$1\n${JSON.stringify(starts)}\n$2`)
       .replace(/(<script id="code-data" type="text\/plain">)[\s\S]*?(<\/script>)/, () => `<script id="code-data" type="text/plain">\n${raw.replace(/<\/script/gi, "<\\/script")}\n<\/script>`);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([page], { type: "text/html" })); a.download = "index.html"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast("Saved — replace your index.html with the downloaded one");
-  });
+    toast("Downloaded — upload it to GitHub in place of index.html", 4000);
+  }
   $("copyBtn").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(JSON.stringify(starts)); } catch { $("out").select(); document.execCommand("copy"); }
     toast("Copied");
@@ -558,6 +562,12 @@ tomorrow.write(us, "softly");
     if (times) { store.set(STORE_CODE, text); store.set(STORE_TIMES, JSON.stringify(times)); }
     try { sessionStorage.setItem("lyricsjs.saved", "1"); } catch {}
     location.reload();
+  });
+  $("editDl").addEventListener("click", () => {
+    const unsaved = clean($("editText").value) !== raw ||
+      ($("editTimes").value.trim() && $("editTimes").value.trim() !== JSON.stringify(starts));
+    if (unsaved) return toast("Tap Save lines first, then open Edit lines and download", 4500);
+    downloadPage();
   });
   $("editReset").addEventListener("click", () => {
     if (!confirm("Remove your lines and go back to the built-in ones?")) return;
