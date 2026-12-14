@@ -85,13 +85,38 @@
 
   #bar {
     position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%);
-    z-index: 4; display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 10px;
+    z-index: 4; display: flex; flex-wrap: wrap; justify-content: center; width: max-content; max-width: 96vw; gap: 6px; align-items: center; padding: 6px; border-radius: 10px;
     background: rgba(18,20,28,.85); border: 1px solid #23283a; opacity: .2; transition: opacity .3s;
   }
   #bar:hover, body.paused #bar { opacity: 1; }
   body.recording #bar { display: none; }
   /* Clean mode: nothing on screen but the typing, for screen recording. */
   body.clean #bar, body.clean #toast, body.clean #start { display: none !important; }
+  /* ---------- timeline editor ---------- */
+  #tl { position: fixed; left: 0; right: 0; bottom: 0; height: 46vh; z-index: 5; display: none; flex-direction: column;
+    background: #0d1017; border-top: 1px solid #2c3346; font-size: 12px; user-select: none; -webkit-user-select: none; }
+  body.tl #tl { display: flex; }
+  body.tl #bar { display: none; }
+  .tlbar { display: flex; gap: 6px; align-items: center; padding: 8px; flex-wrap: wrap; }
+  .tlbar button { padding: 6px 10px; font-size: 12px; }
+  #tlTime { color: #9aa5bd; min-width: 48px; font-variant-numeric: tabular-nums; }
+  #tlScroll { position: relative; flex: 1; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
+  #tlInner { position: relative; height: 100%; min-height: 190px; }
+  #tlRuler { position: absolute; left: 0; right: 0; top: 0; height: 20px; border-bottom: 1px solid #23283a; cursor: pointer; }
+  .tick { position: absolute; top: 0; height: 20px; border-left: 1px solid #2c3346; color: #6c7a96; font-size: 10px; padding-left: 3px; }
+  #tlWave { position: absolute; left: 0; top: 22px; height: 52px; cursor: pointer; }
+  #tlSongEnd { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #ff5b4a88; }
+  #tlSongEnd span { position: absolute; top: 2px; left: 4px; color: #ff8a7d; font-size: 10px; white-space: nowrap; }
+  #tlHead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ff2a2a; box-shadow: 0 0 6px #ff2a2a; pointer-events: none; }
+  .blk { position: absolute; height: 40px; border-radius: 6px; background: #2b3a63; border: 1px solid #4b63a8; color: #dfe7ff;
+    overflow: hidden; white-space: nowrap; padding: 3px 16px 0 5px; font-size: 10.5px; line-height: 1.3; touch-action: none; cursor: grab; }
+  .blk.code { background: #33303e; border-color: #5c5670; color: #c9c3dd; }
+  .blk.sel { outline: 2px solid #ffb04a; }
+  .blk b { display: block; font-size: 11px; }
+  .blk .h { position: absolute; right: 0; top: 0; bottom: 0; width: 14px; background: rgba(255,255,255,.18); cursor: ew-resize; }
+  .blk .h::after { content: "⋮"; position: absolute; left: 3px; top: 11px; font-size: 13px; color: #fff; }
+  #tlSel { padding: 8px; border-top: 1px solid #23283a; color: #c9d4ee; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 44px; }
+  #tlSel button { padding: 5px 10px; font-size: 13px; }
   #countdown { position: fixed; inset: 0; z-index: 8; display: none; align-items: center; justify-content: center;
     font-size: 120px; color: #fff; background: #07080b; }
   #countdown.on { display: flex; }
@@ -161,6 +186,7 @@
   <button id="recBtn">Tap along</button>
   <button id="editBtn">Edit lines</button>
   <button id="cleanBtn">🎥 Clean video</button>
+  <button id="tlBtn">🎞 Timeline</button>
 </div>
 
 <div id="panel">
@@ -208,6 +234,22 @@
 </div>
 <div id="toast"></div>
 <div id="countdown"></div>
+<div id="tl">
+  <div class="tlbar">
+    <button id="tlPlay" class="primary">▶ Play</button>
+    <span id="tlTime">0.0s</span>
+    <button id="tlSlower">🐢 All slower</button>
+    <button id="tlFaster">🐇 All faster</button>
+    <label style="display:flex;align-items:center;gap:4px;color:#9aa5bd">zoom <input id="tlZoom" type="range" min="20" max="160" value="60" style="width:80px"></label>
+    <button id="tlUndo">↩ Undo</button>
+    <button id="tlDone">✓ Done</button>
+  </div>
+  <div id="tlScroll"><div id="tlInner">
+    <div id="tlRuler"></div><canvas id="tlWave"></canvas><div id="tlSongEnd"><span>song ends</span></div>
+    <div id="tlTrack"></div><div id="tlHead"></div>
+  </div></div>
+  <div id="tlSel">Drag a block to move it · drag its ⋮ edge to make that row type slower or faster · tap a block for fine controls</div>
+</div>
 
 <audio id="audio" src="song.mp3" preload="auto"></audio>
 
@@ -297,9 +339,14 @@ tomorrow.write(us, "softly");
   const allProps = [...new Set(TOKENS.flat().filter((t) => t.afterDot).map((t) => t.s))];
 
   // ---------- timing ----------
-  let starts = store.get(STORE_CODE) != null
-    ? loadTimings(JSON.parse(store.get(STORE_TIMES) || "null"))
-    : loadTimings(JSON.parse($("timings-data").textContent));
+  // Timings are either [starts…] or {starts:[…], ends:[…]} (ends = when each row finishes typing, set in the Timeline).
+  const parseTimes = (v) => Array.isArray(v) ? { s: v, e: null } : (v && Array.isArray(v.starts) ? { s: v.starts, e: v.ends } : { s: null, e: null });
+  const T0 = parseTimes(store.get(STORE_CODE) != null
+    ? JSON.parse(store.get(STORE_TIMES) || "null")
+    : JSON.parse($("timings-data").textContent));
+  let starts = loadTimings(T0.s);
+  let ends = starts && Array.isArray(T0.e) && T0.e.length === starts.length ? T0.e.slice() : null;
+  const timesJSON = () => JSON.stringify(ends ? { starts, ends } : starts);
   function loadTimings(t) { return Array.isArray(t) && t.length === lyricIdx.length ? t.slice() : null; }
   function evenStarts(d) {
     const a = 0.5, b = Math.max(a + 1, (d || 20) - 2.5), step = (b - a) / Math.max(1, lyricIdx.length - 1);
@@ -354,7 +401,7 @@ tomorrow.write(us, "softly");
   }
 
   // Steady typing: every character at one even speed, finishing as the song ends. On by default.
-  let steady = (store.get("lyricsjs.steady") ?? "1") === "1";
+  let steady = store.get("lyricsjs.steady") != null ? store.get("lyricsjs.steady") === "1" : !starts;
   function steadySchedule(st, dur) {
     const total = LINES.reduce((n, l) => n + l.length, 0) || 1;
     const t0 = st && st.length ? Math.min(st[0], 1) : 0.3;
@@ -380,6 +427,7 @@ tomorrow.write(us, "softly");
         // When we can hear the voice, give the line the whole gap: typing then only moves while she sings.
         if (vocal && !recordingMode) e = ns != null ? Math.max(s + 0.2, ns - 0.05) : Math.max(s + 0.3, (dur || s + 5) - 0.2);
         if (recordingMode && ns == null) e = s + natural;
+        if (ends && !recordingMode && st === starts) e = ends[k];
         sch[i] = [s, Math.max(e, s + 0.15)];
         prevEnd = sch[i][1]; k++;
       } else {
@@ -418,9 +466,13 @@ tomorrow.write(us, "softly");
   const cs = { x: 0, y: 0, s: 1.6, rx: 0, ry: 0, ax: .6, ay: .45 };
   let lastT = performance.now();
 
+  // When rows are set to keep typing after the song ends, time carries on in silence.
+  let tail = null; // { base, t0 } while running past the end
+  function songT() { return tail ? tail.base + (performance.now() - tail.t0) / 1000 * rate : audio.currentTime; }
+  function lastRowEnd(sch) { return sch.reduce((m, p) => p ? Math.max(m, p[1]) : m, 0); }
   function frame(now) {
     const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
-    const t = audio.currentTime;
+    const t = songT();
     $("time").textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
     const st = recordingMode ? expand(rec) : (starts || (starts = evenStarts(audio.duration)));
@@ -433,7 +485,10 @@ tomorrow.write(us, "softly");
       const n = Math.round(progress(i, p, t) * LINES[i].length);
       setLine(i, n); cur = i; curN = n; lastEnd = p[1];
     }
-    const allDone = !recordingMode && sch[LINES.length - 1] && (audio.ended || t > sch[LINES.length - 1][1] + 0.9);
+    const endAll = lastRowEnd(sch);
+    if (tail && t > endAll + 4) tail = null, tailDone = true;
+    const allDone = !recordingMode && sch[LINES.length - 1] && (t > endAll + 0.9 || tailDone || (audio.ended && endAll <= (audio.duration || 0) + 0.05));
+    if (tlOpen) tlTick(t);
 
     // cursor + focus
     const host = cur >= 0 ? lineEls[cur].lastChild : null;
@@ -468,6 +523,7 @@ tomorrow.write(us, "softly");
       const mob = Math.min(1, W / 700) * 0.55 + 0.45; // smaller zoom on narrow screens
       tg = { x: cursor.offsetLeft, y: cursor.offsetTop + cursor.offsetHeight / 2, ...shot, s: shot.s * mob };
     }
+    if (tlOpen) { tg.ay = Math.min(tg.ay, 0.27); if (allDone) tg.s *= 0.5; } // keep the code above the timeline panel
     const f = 1 - Math.pow(0.0025, dt);           // smoothing
     const fs = 1 - Math.pow(0.03, dt);            // slower for rotation/zoom
     cs.x += (tg.x - cs.x) * f; cs.y += (tg.y - cs.y) * f;
@@ -493,11 +549,14 @@ tomorrow.write(us, "softly");
   }
   applyRate();
   audio.addEventListener("loadedmetadata", applyRate);
-  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; if (FOLLOW_VOICE) analyzeVocals(); });
+  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null, ends = null; if (FOLLOW_VOICE) analyzeVocals(); });
   audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
+  let tailDone = false;
   audio.addEventListener("ended", () => {
     if (recordingMode) stopRecording();
+    const st = starts || []; const sch = schedule(st, audio.duration);
+    if (!recordingMode && lastRowEnd(sch) > audio.duration + 0.05) { tail = { base: audio.duration, t0: performance.now() }; tailDone = false; }
     // Leave the final zoom-out on screen a few seconds, then bring the buttons back.
     if (document.body.classList.contains("clean")) setTimeout(() => document.body.classList.remove("clean"), 4000);
   });
@@ -541,8 +600,12 @@ tomorrow.write(us, "softly");
     useBlob(f); saveSong(f); play();
   });
 
-  function play() { if (needSong) return; $("start").classList.add("hidden"); audio.play().catch(() => toast("Tap again to start audio")); }
-  function togglePlay() { audio.paused ? play() : audio.pause(); }
+  function play() { tail = null; tailDone = false; if (needSong) return; $("start").classList.add("hidden"); audio.play().catch(() => toast("Tap again to start audio")); }
+  function togglePlay() {
+    if (tail) { tail = null; tailDone = true; return; }
+    if (audio.ended || audio.currentTime >= (audio.duration || 1e9) - 0.05) { audio.currentTime = 0; return play(); }
+    audio.paused ? play() : audio.pause();
+  }
   function restart() { audio.currentTime = 0; play(); }
 
   $("start").addEventListener("click", () => { if (needSong) $("pickFile").click(); else play(); });
@@ -609,7 +672,7 @@ tomorrow.write(us, "softly");
     endRec(); audio.pause();
     const out = expand(rec); let last = out[out.length - 1] || 0;
     while (out.length < lyricIdx.length) out.push(last = +(last + 1.5).toFixed(2));
-    starts = out;
+    starts = out; ends = null;
     store.set(STORE_TIMES, JSON.stringify(starts));
     steady = false; store.set("lyricsjs.steady", "0"); // you just tapped it: follow your taps
     $("out").value = JSON.stringify(starts);
@@ -622,7 +685,7 @@ tomorrow.write(us, "softly");
   function downloadPage() {
     if (!starts) starts = evenStarts(audio.duration);
     const page = PRISTINE
-      .replace(/(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/, `$1\n${JSON.stringify(starts)}\n$2`)
+      .replace(/(<script id="timings-data" type="application\/json">)[\s\S]*?(<\/script>)/, () => `<script id="timings-data" type="application/json">\n${timesJSON()}\n<\/script>`)
       .replace(/(<script id="code-data" type="text\/plain">)[\s\S]*?(<\/script>)/, () => `<script id="code-data" type="text/plain">\n${raw.replace(/<\/script/gi, "<\\/script")}\n<\/script>`);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([page], { type: "text/html" })); a.download = "index.html"; a.click();
@@ -657,6 +720,170 @@ tomorrow.write(us, "softly");
   $("stopBtn").addEventListener("click", (e) => { e.stopPropagation(); stopRecording(); });
 
   // ---------- edit lines ----------
+  // ---------- timeline editor (CapCut-style) ----------
+  // One block per row with words: drag it to move when the row starts; drag its right edge to change how long
+  // the row takes to type (longer = slower). Changing a length pushes every later row along with it.
+  let tlOpen = false, tlSelK = -1, pps = 60, peaks = null, tlHist = [];
+  const tlTrack = $("tlTrack"), tlInner = $("tlInner"), tlScroll = $("tlScroll"), wave = $("tlWave");
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const songLen = () => audio.duration || 20;
+  const tlLen = () => Math.max(songLen(), ...(ends || [0])) + 6;
+  const lastK = () => lyricIdx.length - 1;
+
+  function ensureEnds() {
+    if (!starts) starts = evenStarts(songLen());
+    if (!ends) {
+      steady = false; const sch = schedule(starts, songLen());
+      ends = lyricIdx.map((i, k) => r2(sch[i] ? sch[i][1] : starts[k] + 0.5));
+    }
+  }
+  function persist() {
+    if (store.get(STORE_CODE) == null) store.set(STORE_CODE, raw);
+    store.set(STORE_TIMES, timesJSON()); store.set("lyricsjs.steady", "0");
+  }
+  function snap() { tlHist.push({ s: starts.slice(), e: ends.slice() }); if (tlHist.length > 50) tlHist.shift(); }
+
+  function openTimeline() {
+    if (recordingMode) return;
+    ensureEnds(); steady = false; tlOpen = true; tlHist = [];
+    document.body.classList.add("tl"); $("start").classList.add("hidden");
+    buildBlocks(); layout(); loadPeaks();
+  }
+  function closeTimeline() { tlOpen = false; document.body.classList.remove("tl"); persist(); toast("Timeline saved ✓"); }
+
+  function buildBlocks() {
+    tlTrack.innerHTML = "";
+    lyricIdx.forEach((i, k) => {
+      const b = document.createElement("div");
+      b.className = "blk" + (isOpener(i) ? " code" : "");
+      b.innerHTML = `<b>${k + 1}</b>${esc(LINES[i].trim())}<div class="h"></div>`;
+      b.addEventListener("pointerdown", (e) => dragStart(e, k, e.target.classList.contains("h") ? "len" : "move"));
+      tlTrack.appendChild(b);
+    });
+  }
+  function layout() {
+    const L = tlLen();
+    tlInner.style.width = (L * pps + 40) + "px";
+    const ruler = $("tlRuler"); ruler.innerHTML = "";
+    const every = pps < 35 ? 2 : 1;
+    for (let x = 0; x <= L; x += every) {
+      const d = document.createElement("div"); d.className = "tick"; d.style.left = (x * pps) + "px"; d.textContent = x + "s"; ruler.appendChild(d);
+    }
+    $("tlSongEnd").style.left = (songLen() * pps) + "px";
+    [...tlTrack.children].forEach((b, k) => {
+      b.style.left = (starts[k] * pps) + "px";
+      b.style.width = Math.max(14, (ends[k] - starts[k]) * pps) + "px";
+      b.style.top = (84 + (k % 2) * 46) + "px";
+      b.classList.toggle("sel", k === tlSelK);
+    });
+    drawWave(); showSel();
+  }
+
+  async function loadPeaks() {
+    if (peaks) return drawWave();
+    try {
+      const buf = await (await fetch(audio.currentSrc || audio.src)).arrayBuffer();
+      const ab = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf);
+      const ch = ab.getChannelData(0), per = Math.floor(ab.sampleRate / 50), n = Math.floor(ch.length / per);
+      peaks = new Float32Array(n); let mx = 1e-6;
+      for (let i = 0; i < n; i++) { let m = 0; for (let j = i * per, e = j + per; j < e; j++) m = Math.max(m, Math.abs(ch[j])); peaks[i] = m; mx = Math.max(mx, m); }
+      for (let i = 0; i < n; i++) peaks[i] /= mx;
+      drawWave();
+    } catch { /* no waveform, the blocks still work */ }
+  }
+  function drawWave() {
+    const w = Math.round(songLen() * pps), h = 52, dpr = Math.min(2, devicePixelRatio || 1);
+    wave.style.width = w + "px"; wave.width = Math.min(16000, w * dpr); wave.height = h * dpr;
+    const g = wave.getContext("2d"); g.clearRect(0, 0, wave.width, wave.height);
+    g.fillStyle = "#151a26"; g.fillRect(0, 0, wave.width, wave.height);
+    if (!peaks) return;
+    g.fillStyle = "#4f6db8";
+    const sx = wave.width / peaks.length;
+    for (let i = 0; i < peaks.length; i++) { const a = peaks[i] * wave.height * 0.9; g.fillRect(i * sx, (wave.height - a) / 2, Math.max(1, sx * 0.8), a); }
+  }
+
+  let drag = null;
+  function dragStart(e, k, mode) {
+    e.preventDefault(); e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag = { k, mode, x: e.clientX, s: starts.slice(), e: ends.slice(), moved: false, el: e.currentTarget };
+  }
+  function applyLen(k, newEnd, base) {
+    // Change row k's typing length and push every later row by the same amount (ripple).
+    const ne = Math.max(base.s[k] + 0.15, newEnd), delta = ne - base.e[k];
+    ends[k] = r2(ne);
+    for (let j = k + 1; j < starts.length; j++) {
+      starts[j] = r2(Math.max(base.s[j] + delta, starts[j - 1] + 0.05));
+      ends[j] = r2(Math.max(base.e[j] + delta, starts[j] + 0.1));
+    }
+  }
+  function applyMove(k, newStart, base) {
+    const lo = k > 0 ? base.s[k - 1] + 0.05 : 0, hi = k < lastK() ? base.s[k + 1] - 0.05 : tlLen();
+    const ns = Math.min(hi, Math.max(lo, newStart)), dur = base.e[k] - base.s[k];
+    starts[k] = r2(ns);
+    ends[k] = r2(Math.max(ns + 0.1, k < lastK() ? Math.min(ns + dur, base.s[k + 1] - 0.02) : ns + dur));
+    if (k > 0) ends[k - 1] = r2(Math.max(starts[k - 1] + 0.1, Math.min(base.e[k - 1], ns - 0.02)));
+  }
+  addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x; if (Math.abs(dx) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    const dt = dx / pps;
+    if (drag.mode === "len") applyLen(drag.k, drag.e[drag.k] + dt, drag); else applyMove(drag.k, drag.s[drag.k] + dt, drag);
+    tlSelK = drag.k; layout();
+  });
+  addEventListener("pointerup", () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.moved) { tlHist.push({ s: d.s, e: d.e }); persist(); }
+    else { tlSelK = d.k; seekTo(starts[d.k]); }
+    layout();
+  });
+
+  function seekTo(t) { tail = null; tailDone = false; audio.currentTime = Math.min(Math.max(0, t), songLen() - 0.05); }
+  function seekFromEvent(e) { const r = tlInner.getBoundingClientRect(); seekTo((e.clientX - r.left) / pps); }
+  $("tlRuler").addEventListener("pointerdown", seekFromEvent);
+  wave.addEventListener("pointerdown", seekFromEvent);
+
+  function showSel() {
+    const box = $("tlSel"), k = tlSelK;
+    if (k < 0 || k > lastK()) return;
+    box.innerHTML = `<b>Row ${k + 1}</b>
+      <span>starts ${starts[k].toFixed(1)}s</span><button data-a="s-">◀</button><button data-a="s+">▶</button>
+      <span>· types for ${(ends[k] - starts[k]).toFixed(1)}s</span><button data-a="l+">🐢 slower</button><button data-a="l-">🐇 faster</button>`;
+  }
+  $("tlSel").addEventListener("click", (e) => {
+    const a = e.target.dataset && e.target.dataset.a; if (!a || tlSelK < 0) return;
+    const k = tlSelK, base = { s: starts.slice(), e: ends.slice() }; snap();
+    if (a === "s-") applyMove(k, starts[k] - 0.1, base);
+    if (a === "s+") applyMove(k, starts[k] + 0.1, base);
+    if (a === "l+") applyLen(k, ends[k] + 0.25, base);
+    if (a === "l-") applyLen(k, ends[k] - 0.25, base);
+    persist(); layout();
+  });
+  function scaleAll(f) {
+    snap(); const b = starts[0];
+    for (let k = 0; k < starts.length; k++) { starts[k] = r2(b + (starts[k] - b) * f); ends[k] = r2(b + (ends[k] - b) * f); }
+    persist(); layout();
+  }
+  $("tlSlower").addEventListener("click", () => scaleAll(1.15));
+  $("tlFaster").addEventListener("click", () => scaleAll(1 / 1.15));
+  $("tlUndo").addEventListener("click", () => { const h = tlHist.pop(); if (!h) return toast("Nothing to undo"); starts = h.s; ends = h.e; persist(); layout(); });
+  $("tlZoom").addEventListener("input", (e) => { pps = +e.target.value; layout(); });
+  $("tlPlay").addEventListener("click", () => togglePlay());
+  $("tlDone").addEventListener("click", closeTimeline);
+  $("tlBtn").addEventListener("click", (e) => { e.stopPropagation(); if (needSong) return toast("Pick the song first"); openTimeline(); });
+
+  function tlTick(t) {
+    const x = t * pps; $("tlHead").style.left = x + "px";
+    $("tlTime").textContent = t.toFixed(1) + "s";
+    $("tlPlay").textContent = (audio.paused && !tail) ? "▶ Play" : "⏸ Pause";
+    if (!drag && (!audio.paused || tail)) {
+      const v = tlScroll.scrollLeft, w = tlScroll.clientWidth;
+      if (x > v + w - 40 || x < v) tlScroll.scrollLeft = Math.max(0, x - 60);
+    }
+  }
+
   // ---------- clean video mode ----------
   // Hides every button, counts down 3-2-1 (time to start the phone's screen recorder), then plays from the top.
   $("cleanBtn").addEventListener("click", (e) => {
@@ -694,7 +921,7 @@ tomorrow.write(us, "softly");
         return toast(`Timings need ${need} numbers — one per line with words`, 4000);
     }
     if (text !== raw) { store.set(STORE_CODE, text); store.set(STORE_TIMES, null); }
-    if (times) { store.set(STORE_CODE, text); store.set(STORE_TIMES, JSON.stringify(times)); }
+    if (times) { store.set(STORE_CODE, text); store.set(STORE_TIMES, JSON.stringify(times)); store.set("lyricsjs.steady", "0"); }
     try { sessionStorage.setItem("lyricsjs.saved", "1"); } catch {}
     location.reload();
   });
