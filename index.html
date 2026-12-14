@@ -90,6 +90,11 @@
   }
   #bar:hover, body.paused #bar { opacity: 1; }
   body.recording #bar { display: none; }
+  /* Clean mode: nothing on screen but the typing, for screen recording. */
+  body.clean #bar, body.clean #toast, body.clean #start { display: none !important; }
+  #countdown { position: fixed; inset: 0; z-index: 8; display: none; align-items: center; justify-content: center;
+    font-size: 120px; color: #fff; background: #07080b; }
+  #countdown.on { display: flex; }
   #tapPad {
     position: fixed; inset: 0; z-index: 3; display: none; touch-action: manipulation; user-select: none; -webkit-user-select: none;
     align-items: flex-end; justify-content: center; padding-bottom: max(40px, env(safe-area-inset-bottom));
@@ -155,6 +160,7 @@
   <span id="time">0:00</span>
   <button id="recBtn">Tap along</button>
   <button id="editBtn">Edit lines</button>
+  <button id="cleanBtn">🎥 Clean video</button>
 </div>
 
 <div id="panel">
@@ -189,6 +195,7 @@
   </div>
 </div>
 <div id="toast"></div>
+<div id="countdown"></div>
 
 <audio id="audio" src="song.mp3" preload="auto"></audio>
 
@@ -288,6 +295,52 @@ tomorrow.write(us, "softly");
   }
 
   // Build [start, end] for every line from the lyric-line start times (may be partial while recording).
+  // ---------- follow the voice ----------
+  // Vocals sit in the middle of a stereo mix, so (mid / side) loudness tells us when she is singing.
+  // Typing then advances only during singing and waits through the pauses.
+  let vocal = null; // { fps, cum: Float32Array } — cum[i] = seconds of singing before frame i
+  async function analyzeVocals() {
+    vocal = null;
+    try {
+      const buf = await (await fetch(audio.currentSrc || audio.src)).arrayBuffer();
+      const raw = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf);
+      if (raw.numberOfChannels < 2) return;
+      // Keep the voice band only, so centred bass and drums don't look like singing.
+      const off = new OfflineAudioContext(2, raw.length, raw.sampleRate);
+      const src = off.createBufferSource(); src.buffer = raw;
+      const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 250;
+      const lp = off.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3500;
+      src.connect(hp).connect(lp).connect(off.destination); src.start();
+      const ab = await off.startRendering();
+      const L = ab.getChannelData(0), R = ab.getChannelData(1), fps = 20, hop = Math.floor(ab.sampleRate / fps);
+      const frames = Math.floor(L.length / hop), cum = new Float32Array(frames + 1);
+      let peak = 0; const mids = new Float32Array(frames), ratio = new Float32Array(frames);
+      for (let f = 0; f < frames; f++) {
+        let m = 0, d = 0;
+        for (let j = f * hop, e = j + hop; j < e; j++) { const a = (L[j] + R[j]) / 2, b = (L[j] - R[j]) / 2; m += a * a; d += b * b; }
+        mids[f] = Math.sqrt(m / hop); ratio[f] = 10 * Math.log10((m + 1e-9) / (d + 1e-9)); peak = Math.max(peak, mids[f]);
+      }
+      let active = 0;
+      for (let f = 0; f < frames; f++) {
+        const on = ratio[f] > 4.5 && mids[f] > peak * 0.05;
+        cum[f + 1] = cum[f] + (on ? 1 / fps : 0); if (on) active++;
+      }
+      if (active < frames * 0.1) return; // couldn't find a voice: keep plain typing
+      vocal = { fps, cum };
+    } catch { vocal = null; }
+  }
+  function sungBefore(t) {
+    const x = Math.max(0, Math.min(vocal.cum.length - 1, t * vocal.fps)), i = Math.floor(x), f = x - i;
+    return vocal.cum[i] + (i + 1 < vocal.cum.length ? (vocal.cum[i + 1] - vocal.cum[i]) * f : 0);
+  }
+  function progress(i, p, t) {
+    const lin = Math.min(1, Math.max(0, (t - p[0]) / (p[1] - p[0])));
+    if (!vocal || !isLyric[i] || recordingMode) return lin;
+    const a = sungBefore(p[0]), b = sungBefore(p[1]);
+    if (b - a < 0.25) return lin; // nothing sung in this window (a code-only line): type it steadily
+    return Math.min(1, Math.max(0, (sungBefore(t) - a) / (b - a)));
+  }
+
   function schedule(st, dur) {
     const sch = LINES.map(() => null);
     let k = 0, prevEnd = 0;
@@ -300,6 +353,8 @@ tomorrow.write(us, "softly");
         const natural = Math.max(0.4, len * 0.2);
         let e = ns != null ? s + Math.min(Math.max((ns - s) * 0.92, 0.2), len * 0.35)
                            : s + Math.min(len * 0.3, Math.max(0.3, (dur || s + 5) - s - 0.3));
+        // When we can hear the voice, give the line the whole gap: typing then only moves while she sings.
+        if (vocal && !recordingMode) e = ns != null ? Math.max(s + 0.2, ns - 0.05) : Math.max(s + 0.3, (dur || s + 5) - 0.2);
         if (recordingMode && ns == null) e = s + natural;
         sch[i] = [s, Math.max(e, s + 0.15)];
         prevEnd = sch[i][1]; k++;
@@ -351,7 +406,7 @@ tomorrow.write(us, "softly");
     for (let i = 0; i < LINES.length; i++) {
       const p = sch[i];
       if (!p || t < p[0]) { setLine(i, -1); continue; }
-      const n = Math.round(Math.min(1, (t - p[0]) / (p[1] - p[0])) * LINES[i].length);
+      const n = Math.round(progress(i, p, t) * LINES[i].length);
       setLine(i, n); cur = i; curN = n; lastEnd = p[1];
     }
     const allDone = !recordingMode && sch[LINES.length - 1] && (audio.ended || t > sch[LINES.length - 1][1] + 0.9);
@@ -404,10 +459,14 @@ tomorrow.write(us, "softly");
   requestAnimationFrame(frame);
 
   // ---------- playback ----------
-  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; });
+  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; analyzeVocals(); });
   audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
-  audio.addEventListener("ended", () => { if (recordingMode) stopRecording(); });
+  audio.addEventListener("ended", () => {
+    if (recordingMode) stopRecording();
+    // Leave the final zoom-out on screen a few seconds, then bring the buttons back.
+    if (document.body.classList.contains("clean")) setTimeout(() => document.body.classList.remove("clean"), 4000);
+  });
   // No song.mp3 next to the page (e.g. on GitHub Pages)? Let the listener pick the file from their device.
   // The picked file is kept in this browser (IndexedDB), so it only has to be chosen once.
   let needSong = false, triedSaved = false;
@@ -541,6 +600,21 @@ tomorrow.write(us, "softly");
   $("stopBtn").addEventListener("click", (e) => { e.stopPropagation(); stopRecording(); });
 
   // ---------- edit lines ----------
+  // ---------- clean video mode ----------
+  // Hides every button, counts down 3-2-1 (time to start the phone's screen recorder), then plays from the top.
+  $("cleanBtn").addEventListener("click", (e) => {
+    e.stopPropagation(); if (needSong) return toast("Pick the song first");
+    audio.pause(); audio.currentTime = 0;
+    document.body.classList.add("clean");
+    const cd = $("countdown"); cd.classList.add("on");
+    let n = 3; cd.textContent = n;
+    const iv = setInterval(() => {
+      n--;
+      if (n > 0) { cd.textContent = n; return; }
+      clearInterval(iv); cd.classList.remove("on"); audio.currentTime = 0; play();
+    }, 1000);
+  });
+
   $("editBtn").addEventListener("click", (e) => {
     e.stopPropagation(); audio.pause(); if (recordingMode) endRec();
     $("editText").value = raw; $("editTimes").value = starts ? JSON.stringify(starts) : "";
