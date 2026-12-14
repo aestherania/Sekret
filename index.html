@@ -90,6 +90,11 @@
   }
   #bar:hover, body.paused #bar { opacity: 1; }
   body.recording #bar { display: none; }
+  /* Clean mode: nothing on screen but the typing, for screen recording. */
+  body.clean #bar, body.clean #toast, body.clean #start { display: none !important; }
+  #countdown { position: fixed; inset: 0; z-index: 8; display: none; align-items: center; justify-content: center;
+    font-size: 120px; color: #fff; background: #07080b; }
+  #countdown.on { display: flex; }
   #tapPad {
     position: fixed; inset: 0; z-index: 3; display: none; touch-action: manipulation; user-select: none; -webkit-user-select: none;
     align-items: flex-end; justify-content: center; padding-bottom: max(40px, env(safe-area-inset-bottom));
@@ -155,6 +160,7 @@
   <span id="time">0:00</span>
   <button id="recBtn">Tap along</button>
   <button id="editBtn">Edit lines</button>
+  <button id="cleanBtn">🎥 Clean video</button>
 </div>
 
 <div id="panel">
@@ -189,6 +195,7 @@
   </div>
 </div>
 <div id="toast"></div>
+<div id="countdown"></div>
 
 <audio id="audio" src="song.mp3" preload="auto"></audio>
 
@@ -455,7 +462,11 @@ tomorrow.write(us, "softly");
   audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; analyzeVocals(); });
   audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
-  audio.addEventListener("ended", () => { if (recordingMode) stopRecording(); });
+  audio.addEventListener("ended", () => {
+    if (recordingMode) stopRecording();
+    // Leave the final zoom-out on screen a few seconds, then bring the buttons back.
+    if (document.body.classList.contains("clean")) setTimeout(() => document.body.classList.remove("clean"), 4000);
+  });
   // No song.mp3 next to the page (e.g. on GitHub Pages)? Let the listener pick the file from their device.
   // The picked file is kept in this browser (IndexedDB), so it only has to be chosen once.
   let needSong = false, triedSaved = false;
@@ -589,6 +600,21 @@ tomorrow.write(us, "softly");
   $("stopBtn").addEventListener("click", (e) => { e.stopPropagation(); stopRecording(); });
 
   // ---------- edit lines ----------
+  // ---------- clean video mode ----------
+  // Hides every button, counts down 3-2-1 (time to start the phone's screen recorder), then plays from the top.
+  $("cleanBtn").addEventListener("click", (e) => {
+    e.stopPropagation(); if (needSong) return toast("Pick the song first");
+    audio.pause(); audio.currentTime = 0;
+    document.body.classList.add("clean");
+    const cd = $("countdown"); cd.classList.add("on");
+    let n = 3; cd.textContent = n;
+    const iv = setInterval(() => {
+      n--;
+      if (n > 0) { cd.textContent = n; return; }
+      clearInterval(iv); cd.classList.remove("on"); audio.currentTime = 0; play();
+    }, 1000);
+  });
+
   $("editBtn").addEventListener("click", (e) => {
     e.stopPropagation(); audio.pause(); if (recordingMode) endRec();
     $("editText").value = raw; $("editTimes").value = starts ? JSON.stringify(starts) : "";
