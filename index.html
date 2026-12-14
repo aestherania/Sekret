@@ -178,6 +178,8 @@
        Lines with only <code>}</code> or nothing type themselves. After saving, press <b>Tap along</b>
        to sync each line to the song. Your lines and timings are remembered in this browser.</p>
     <textarea id="editText" spellcheck="false"></textarea>
+    <p>Timings (optional): one start time in seconds per line with words, e.g. <code>[0, 3.7, 5]</code>. Leave as is to keep the current ones.</p>
+    <textarea id="editTimes" spellcheck="false" style="height:64px"></textarea>
     <div class="row">
       <button class="primary" id="editSave">Save lines</button>
       <button id="editReset">Back to the built-in lines</button>
@@ -516,13 +518,23 @@ tomorrow.write(us, "softly");
   // ---------- edit lines ----------
   $("editBtn").addEventListener("click", (e) => {
     e.stopPropagation(); audio.pause(); if (recordingMode) endRec();
-    $("editText").value = raw; $("editor").classList.add("open"); $("editText").focus();
+    $("editText").value = raw; $("editTimes").value = starts ? JSON.stringify(starts) : "";
+    $("editor").classList.add("open"); $("editText").focus();
   });
   $("editClose").addEventListener("click", () => $("editor").classList.remove("open"));
   $("editSave").addEventListener("click", () => {
     const text = clean($("editText").value);
     if (!/[A-Za-z0-9]/.test(text)) return toast("Add at least one line with words");
+    const tRaw = $("editTimes").value.trim();
+    let times = null;
+    if (tRaw && tRaw !== JSON.stringify(starts)) {
+      try { times = JSON.parse(tRaw.startsWith("[") ? tRaw : `[${tRaw}]`); } catch { return toast("Timings must look like [0, 3.7, 5]"); }
+      const need = text.split("\n").filter((l) => /[A-Za-z0-9]/.test(l)).length;
+      if (!Array.isArray(times) || times.length !== need || times.some((x) => typeof x !== "number"))
+        return toast(`Timings need ${need} numbers — one per line with words`, 4000);
+    }
     if (text !== raw) { store.set(STORE_CODE, text); store.set(STORE_TIMES, null); }
+    if (times) { store.set(STORE_CODE, text); store.set(STORE_TIMES, JSON.stringify(times)); }
     location.reload();
   });
   $("editReset").addEventListener("click", () => {
