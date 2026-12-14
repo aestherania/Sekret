@@ -408,23 +408,43 @@ tomorrow.write(us, "softly");
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
   audio.addEventListener("ended", () => { if (recordingMode) stopRecording(); });
   // No song.mp3 next to the page (e.g. on GitHub Pages)? Let the listener pick the file from their device.
-  let needSong = false;
+  // The picked file is kept in this browser (IndexedDB), so it only has to be chosen once.
+  let needSong = false, triedSaved = false;
+  const songDB = (mode, fn) => new Promise((res, rej) => {
+    const r = indexedDB.open("lyricsjs", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => {
+      const tx = r.result.transaction("files", mode), q = fn(tx.objectStore("files"));
+      tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error);
+    };
+  });
+  const saveSong = (blob) => songDB("readwrite", (st) => st.put(blob, "song")).catch(() => {});
+  const loadSong = () => songDB("readonly", (st) => st.get("song")).catch(() => null);
+
+  function useBlob(blob) {
+    needSong = false; audio.src = URL.createObjectURL(blob); audio.load();
+    $("pickBtn").style.display = "none";
+    $("startHint").textContent = "tap to start · space = play/pause · R = tap-along";
+  }
   audio.addEventListener("error", songMissing);
   if (audio.error) songMissing();
-  function songMissing() {
+  async function songMissing() {
     if (audio.src.startsWith("blob:")) return toast("That file couldn't be played — try an .mp3", 4000);
     needSong = true;
+    if (!triedSaved) {
+      triedSaved = true;
+      const saved = await loadSong();
+      if (saved) return useBlob(saved);
+    }
     $("start").classList.remove("hidden");
-    $("startHint").textContent = "pick song.mp3 from your device to start";
+    $("startHint").textContent = "pick song.mp3 from your device to start (only once)";
     $("pickBtn").style.display = "";
   }
   $("pickBtn").addEventListener("click", (e) => { e.stopPropagation(); $("pickFile").click(); });
   $("pickFile").addEventListener("change", () => {
     const f = $("pickFile").files[0]; if (!f) return;
-    needSong = false; audio.src = URL.createObjectURL(f); audio.load();
-    $("pickBtn").style.display = "none";
-    $("startHint").textContent = "tap to start · space = play/pause · R = tap-along";
-    play();
+    useBlob(f); saveSong(f); play();
   });
 
   function play() { if (needSong) return; $("start").classList.add("hidden"); audio.play().catch(() => toast("Tap again to start audio")); }
@@ -536,6 +556,7 @@ tomorrow.write(us, "softly");
     }
     if (text !== raw) { store.set(STORE_CODE, text); store.set(STORE_TIMES, null); }
     if (times) { store.set(STORE_CODE, text); store.set(STORE_TIMES, JSON.stringify(times)); }
+    try { sessionStorage.setItem("lyricsjs.saved", "1"); } catch {}
     location.reload();
   });
   $("editReset").addEventListener("click", () => {
@@ -544,6 +565,7 @@ tomorrow.write(us, "softly");
   });
 
   let toastT;
+  try { if (sessionStorage.getItem("lyricsjs.saved")) { sessionStorage.removeItem("lyricsjs.saved"); setTimeout(() => toast("Saved ✓ — tap to play"), 300); } } catch {}
   function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), ms); }
 })();
 </script>
