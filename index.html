@@ -399,7 +399,7 @@ tomorrow.write(us, "softly");
     const t = audio.currentTime;
     $("time").textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
-    const st = recordingMode ? rec : (starts || (starts = evenStarts(audio.duration)));
+    const st = recordingMode ? expand(rec) : (starts || (starts = evenStarts(audio.duration)));
     const sch = schedule(st, audio.duration);
 
     let cur = -1, curN = 0, lastEnd = 0;
@@ -520,9 +520,31 @@ tomorrow.write(us, "softly");
 
   // ---------- tap-along ----------
   let recordingMode = false, rec = [];
+  // Rows that only open a block ("try {", "} catch (x) {", "if (...) {") aren't sung, so they aren't tapped:
+  // each is placed just before the next tapped row.
+  const isOpener = (i) => /^\s*(\}\s*)?(if|else|try|catch|for|while|switch|do)\b[^]*\{\s*$/.test(LINES[i]);
+  let tapK = lyricIdx.map((_, k) => k).filter((k) => !isOpener(lyricIdx[k]));
+  if (!tapK.length) tapK = lyricIdx.map((_, k) => k);
+  // Turn the taps so far into one start time per row with words.
+  function expand(taps) {
+    const out = [];
+    for (let k = 0; k < lyricIdx.length; k++) {
+      const ti = tapK.indexOf(k);
+      if (ti >= 0) { if (ti >= taps.length) break; out.push(taps[ti]); continue; }
+      const nextTap = tapK.find((x) => x > k), ni = tapK.indexOf(nextTap);
+      if (nextTap == null || ni >= taps.length) break;
+      // openers waiting for this tap share the gap before it, ~0.5s each
+      const before = tapK.filter((x) => x < nextTap).pop();
+      const openers = []; for (let j = (before ?? -1) + 1; j < nextTap; j++) openers.push(j);
+      const prev = out.length ? out[out.length - 1] : 0, t = taps[ni];
+      const step = Math.min(0.5, (t - prev) / (openers.length + 1));
+      out.push(+(t - step * (openers.length - openers.indexOf(k))).toFixed(2));
+    }
+    return out;
+  }
   function hint() {
-    $("nextLine").textContent = rec.length < lyricIdx.length ? LINES[lyricIdx[rec.length]].trim() : "done ✓ — saving…";
-    $("recCount").textContent = `${Math.min(rec.length + 1, lyricIdx.length)} / ${lyricIdx.length}`;
+    $("nextLine").textContent = rec.length < tapK.length ? LINES[lyricIdx[tapK[rec.length]]].trim() : "done ✓ — saving…";
+    $("recCount").textContent = `${Math.min(rec.length + 1, tapK.length)} / ${tapK.length}`;
   }
   function startRecording() {
     recordingMode = true; rec = [];
@@ -530,11 +552,11 @@ tomorrow.write(us, "softly");
     hint(); audio.currentTime = 0; play();
   }
   function mark() {
-    if (!recordingMode || rec.length >= lyricIdx.length) return;
+    if (!recordingMode || rec.length >= tapK.length) return;
     if (audio.paused) { play(); return; }
     rec.push(+audio.currentTime.toFixed(2)); hint();
     const pad = $("tapPad"); pad.classList.add("flash"); setTimeout(() => pad.classList.remove("flash"), 120);
-    if (rec.length >= lyricIdx.length) setTimeout(finishRecording, 2500);
+    if (rec.length >= tapK.length) setTimeout(finishRecording, 2500);
   }
   function undo() {
     if (!recordingMode || !rec.length) return;
@@ -542,9 +564,9 @@ tomorrow.write(us, "softly");
   }
   function stopRecording() {
     // Stopped before every line was tapped: keep the old timings instead of inventing new ones.
-    if (rec.length < lyricIdx.length) {
+    if (rec.length < tapK.length) {
       endRec(); audio.pause();
-      toast(`Only ${rec.length} of ${lyricIdx.length} lines tapped — nothing saved. Tap along again to finish.`, 4500);
+      toast(`Only ${rec.length} of ${tapK.length} lines tapped — nothing saved. Tap along again to finish.`, 4500);
       return;
     }
     finishRecording();
@@ -553,7 +575,7 @@ tomorrow.write(us, "softly");
   function finishRecording(partial) {
     if (!recordingMode) return;
     endRec(); audio.pause();
-    const out = rec.slice(); let last = out[out.length - 1] || 0;
+    const out = expand(rec); let last = out[out.length - 1] || 0;
     while (out.length < lyricIdx.length) out.push(last = +(last + 1.5).toFixed(2));
     starts = out;
     store.set(STORE_TIMES, JSON.stringify(starts));
