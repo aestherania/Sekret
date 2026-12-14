@@ -459,7 +459,9 @@ tomorrow.write(us, "softly");
   requestAnimationFrame(frame);
 
   // ---------- playback ----------
-  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; analyzeVocals(); });
+  // Voice-following (analyzeVocals) is switched off: typing is smooth and steady instead.
+  const FOLLOW_VOICE = false;
+  audio.addEventListener("loadedmetadata", () => { if (!loadTimings(starts)) starts = null; if (FOLLOW_VOICE) analyzeVocals(); });
   audio.addEventListener("play", () => { document.body.classList.remove("paused"); $("playBtn").textContent = "Pause"; });
   audio.addEventListener("pause", () => { document.body.classList.add("paused"); $("playBtn").textContent = "Play"; });
   audio.addEventListener("ended", () => {
